@@ -11,7 +11,7 @@ name: Test Telar Scripts
 # On pull request to main, all test suites run automatically. When triggered
 # manually via workflow_dispatch, you can choose which suites to run.
 #
-# Version: v1.5.0
+# Version: v1.7.0
 
 on:
   pull_request:
@@ -33,18 +33,20 @@ on:
 permissions:
   contents: read
 
+# Framework unit tests run only in the Telar repos, not in sites built from
+# this template, and only for the suites selected on manual dispatch.
 jobs:
   python:
     name: Python Unit Tests
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_python }}
+    if: ${{ (github.repository == 'UCSB-AMPLab/telar' || github.repository == 'juancobo/telar') && (github.event_name != 'workflow_dispatch' || inputs.run_python) }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -60,14 +62,14 @@ jobs:
   javascript:
     name: JavaScript Unit Tests
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_javascript }}
+    if: ${{ (github.repository == 'UCSB-AMPLab/telar' || github.repository == 'juancobo/telar') && (github.event_name != 'workflow_dispatch' || inputs.run_javascript) }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
