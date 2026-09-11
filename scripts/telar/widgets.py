@@ -19,7 +19,11 @@ Each widget type has its own parser:
   validates that images exist using `validate_image_path()` from the images
   module, and calls `get_image_dimensions()` to calculate aspect ratios.
   The maximum aspect ratio across all slides determines the carousel's
-  CSS size class (compact, default, tall, or portrait).
+  CSS size class (compact, default, tall, or portrait). It also resolves
+  each slide's final `src`: absolute http(s) URLs pass through unchanged,
+  while bare filenames are joined to the literal `{{ site.baseurl }}` Liquid
+  token (processed later by Jekyll) plus `/assets/images/`. The carousel
+  template only ever renders `item.src` — it carries no URL logic of its own.
 
 - `parse_tabs_widget()` and `parse_accordion_widget()` both use
   `parse_markdown_sections()` to split content on `## ` headers into
@@ -37,7 +41,7 @@ pairs from a text block, used by the carousel parser.
 and renders it with the parsed widget data. If the template fails, it
 returns an error `<div>` instead of crashing the build.
 
-Version: v1.5.0
+Version: v1.7.0
 """
 
 import html
@@ -46,6 +50,7 @@ import markdown
 from html.parser import HTMLParser
 from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from telar.config import get_lang_string
 from telar.images import validate_image_path, get_image_dimensions
 
 
@@ -142,6 +147,24 @@ def parse_key_value_block(content):
     return data
 
 
+def declared_dimensions(item):
+    """The `width` and `height` an item declares, or None if it declares
+    neither, either, or something that is not a positive whole number.
+
+    A remote image is otherwise downloaded in full to read its size, on
+    every build, and silently sized as default when the download fails.
+    Declaring the dimensions is how content that lives elsewhere -- the
+    demo bundles above all -- keeps the build off the network.
+    """
+    try:
+        width, height = int(item['width']), int(item['height'])
+    except (KeyError, ValueError, TypeError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
 def parse_carousel_widget(content, file_path, warnings_list):
     """
     Parse carousel widget content.
@@ -152,11 +175,16 @@ def parse_carousel_widget(content, file_path, warnings_list):
     alt: Description
     caption: Caption text
     credit: Attribution
+    width: 1200
+    height: 800
 
     ---
 
     image: path2.jpg
     :::
+
+    `width` and `height` are optional. When both are given the image is not
+    opened to measure it; see `declared_dimensions`.
 
     Returns:
         dict: Parsed carousel data with 'items' list and 'size_class'
@@ -189,6 +217,15 @@ def parse_carousel_widget(content, file_path, warnings_list):
                 'message': f'Carousel image not found: {data["image"]} (expected at {full_path})'
             })
 
+        # Resolve the final image src here rather than in the template:
+        # absolute http(s) URLs are used as given; bare filenames are joined
+        # to the literal "{{ site.baseurl }}" Liquid token, which Jekyll
+        # resolves at site-build time (see render_widget_html's base_url).
+        if data['image'].startswith('http://') or data['image'].startswith('https://'):
+            data['src'] = data['image']
+        else:
+            data['src'] = '{{ site.baseurl }}/assets/images/' + data['image']
+
         # Warn if alt text missing
         if 'alt' not in data:
             warnings_list.append({
@@ -215,7 +252,7 @@ def parse_carousel_widget(content, file_path, warnings_list):
     # Analyze aspect ratios to determine optimal carousel height
     aspect_ratios = []
     for item in items:
-        dimensions = get_image_dimensions(item['image'])
+        dimensions = declared_dimensions(item) or get_image_dimensions(item['image'])
         if dimensions:
             width, height = dimensions
             if width > 0:  # Avoid division by zero
@@ -422,10 +459,15 @@ def render_widget_html(widget_type, widget_data, widget_id):
         )
         template = env.get_template(f'{widget_type}.html')
 
-        # Render with data
+        # Render with data. Control labels are resolved from the language pack
+        # here (templates are Jinja2, not Liquid, so they cannot reach lang
+        # directly); slide_label keeps its {{ number }} token, which the
+        # carousel template substitutes per slide.
         rendered = template.render(
             widget_id=widget_id,
-            base_url='{{ site.baseurl }}',  # Will be processed by Jekyll
+            slide_label=get_lang_string('widgets.slide_label'),
+            prev_label=get_lang_string('widgets.prev'),
+            next_label=get_lang_string('widgets.next'),
             **widget_data
         )
 
@@ -433,8 +475,12 @@ def render_widget_html(widget_type, widget_data, widget_id):
 
     except Exception as e:
         # Return error HTML if template rendering fails
-        return (f'<div class="telar-widget-error">Widget rendering error '
-                f'({html.escape(str(widget_type))}): {html.escape(str(e))}</div>')
+        error_text = get_lang_string(
+            'errors.widgets.rendering_error',
+            widget_type=html.escape(str(widget_type)),
+            error=html.escape(str(e)),
+        )
+        return f'<div class="telar-widget-error">{error_text}</div>'
 
 
 def process_widgets(text, file_path, warnings_list):
@@ -467,12 +513,16 @@ def process_widgets(text, file_path, warnings_list):
         }
 
         if widget_type not in widget_parsers:
+            # widget_type is regex-constrained to \w+, so it is safe to embed
+            # in the returned HTML without escaping.
+            unknown_msg = get_lang_string('errors.widgets.unknown_type',
+                                          widget_type=widget_type)
             warnings_list.append({
                 'type': 'widget',
                 'widget_type': widget_type,
-                'message': f'Unknown widget type: {widget_type}'
+                'message': unknown_msg
             })
-            return f'<div class="telar-widget-error">Unknown widget type: {widget_type}</div>'
+            return f'<div class="telar-widget-error">{unknown_msg}</div>'
 
         # Parse widget content
         parser = widget_parsers[widget_type]

@@ -34,7 +34,7 @@ Tile generation backends:
   - iiif library (fallback): Pure Python, no system dependencies.
     Install: pip install iiif
 
-Version: v1.5.0
+Version: v1.7.0
 """
 
 import os
@@ -51,46 +51,8 @@ _SAFE_OBJECT_ID = re.compile(r'^[A-Za-z0-9_-]+$')
 from iiif_utils import (
     check_dependencies, preprocess_image,
     generate_tiles_libvips, copy_base_image, create_single_canvas_manifest,
+    fix_fallback_region_sizes, generate_full_max,
 )
-
-
-def _sample_edge_color(image_path):
-    """
-    Sample pixels along the edges of an image and return the average colour
-    as a hex string (e.g., '#e8dcc8').
-
-    Samples ~200 pixels total: 50 from each edge (top, bottom, left, right),
-    evenly spaced. Returns None if PIL is not available or sampling fails.
-    """
-    try:
-        from PIL import Image
-    except ImportError:
-        return None
-
-    try:
-        img = Image.open(image_path).convert('RGB')
-        w, h = img.size
-        samples_per_edge = 50
-        pixels = []
-
-        for i in range(samples_per_edge):
-            frac = i / max(samples_per_edge - 1, 1)
-            # Top edge
-            pixels.append(img.getpixel((int(frac * (w - 1)), 0)))
-            # Bottom edge
-            pixels.append(img.getpixel((int(frac * (w - 1)), h - 1)))
-            # Left edge
-            pixels.append(img.getpixel((0, int(frac * (h - 1)))))
-            # Right edge
-            pixels.append(img.getpixel((w - 1, int(frac * (h - 1)))))
-
-        r = sum(p[0] for p in pixels) // len(pixels)
-        g = sum(p[1] for p in pixels) // len(pixels)
-        b = sum(p[2] for p in pixels) // len(pixels)
-
-        return f'#{r:02x}{g:02x}{b:02x}'
-    except Exception:
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +72,15 @@ def _generate_tiles_iiif(processed_path, tiles_dir, object_id, base_url):
         api_version='3.0'
     )
     sg.generate(src=str(processed_path), identifier=object_id)
+
+    # Canonicalize cropped-region tile directories — see fix_fallback_region_sizes's
+    # docstring in iiif_utils.py for why the library's own output needs this patch.
+    fix_fallback_region_sizes(tiles_dir)
+
+    # full/max/0/default.jpg — the canonical v3 full-image request, which
+    # OpenSeadragon also uses for the pyramid's whole-image top level. The
+    # iiif library does not write it; every backend must provide it.
+    generate_full_max(processed_path, tiles_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -141,18 +112,6 @@ def generate_iiif_for_image(image_path, output_dir, object_id, base_url, backend
 
         # Copy full-resolution image BEFORE cleaning up temp file
         copy_base_image(processed_path, tiles_dir, object_id)
-
-        # Sample edge colour and write into info.json as a custom field
-        edge_color = _sample_edge_color(processed_path)
-        if edge_color:
-            info_path = tiles_dir / 'info.json'
-            if info_path.exists():
-                with open(info_path, 'r') as f:
-                    info = json.load(f)
-                info['telar:edgeColor'] = edge_color
-                with open(info_path, 'w') as f:
-                    json.dump(info, f, indent=2)
-                print(f"  Edge colour: {edge_color}")
     finally:
         # Clean up temporary file if created
         if temp_path and Path(temp_path).exists():
@@ -209,7 +168,13 @@ def load_objects_needing_tiles():
 
 def find_image_for_object(object_id, source_dir):
     """
-    Find image file for a given object_id, checking multiple extensions (case-insensitive)
+    Find image file for a given object_id, trying each extension in both cases
+
+    The stem is the object_id exactly as written: only the extension is tried
+    in both cases. A file whose name differs from the object_id in any other
+    way is not found here, and on a case-sensitive filesystem that includes a
+    difference of capitalisation. macOS hides that; the build runs on Linux.
+    Naming the near-match is `objects.py`'s job, at validation time.
 
     Args:
         object_id: Object identifier
@@ -253,45 +218,36 @@ def get_base_url_from_config():
         # Silently fail - caller will use fallback
         return None
 
-def generate_iiif_tiles(source_dir='telar-content/objects', output_dir='iiif/objects', base_url=None, filter_objects=None):
+def _resolve_base_url(base_url):
     """
-    Generate IIIF tiles for objects listed in objects.json
+    Settle the base URL the manifests will carry.
+
+    Priority: the --base-url flag, then _config.yml, then the SITE_URL
+    environment variable, then a localhost default.
 
     Args:
-        source_dir: Directory containing source images (default: telar-content/objects)
-        output_dir: Directory to output IIIF tiles and manifests (default: iiif/objects)
-        base_url: Base URL for the site
-        filter_objects: Comma-separated string of object IDs to process (default: None = all)
+        base_url: Base URL passed by the caller, or None
+
+    Returns:
+        The base URL to generate with
     """
-    backend = check_dependencies()
-    if not backend:
-        return False
+    if base_url:
+        return base_url
+    return (get_base_url_from_config() or
+            os.environ.get('SITE_URL') or
+            'http://localhost:4000')
 
-    source_path = Path(source_dir)
-    output_path = Path(output_dir)
 
-    if not source_path.exists():
-        # Check for old directory name (pre-v0.9.0)
-        old_path = Path(str(source_dir).replace('telar-content/objects', 'telar-content/images'))
-        if old_path.exists() and str(old_path) != str(source_path):
-            print(f"⚠️  Found '{old_path}' — please rename to '{source_path}'")
-            print(f"   Run: mv {old_path} {source_path}")
-            source_path = old_path
-        else:
-            print(f"❌ Source directory {source_dir} does not exist.")
-            print(f"   Please create it and add images, or use --source-dir to specify a different location.")
-            return False
+def _print_run_banner(source_dir, output_dir, base_url, backend):
+    """
+    Print the header naming what this run is about to do.
 
-    # Get base URL from config or environment
-    # Priority: --base-url flag > _config.yml > SITE_URL env var > localhost default
-    if not base_url:
-        base_url = (get_base_url_from_config() or
-                    os.environ.get('SITE_URL') or
-                    'http://localhost:4000')
-
-    # Create output directory
-    output_path.mkdir(parents=True, exist_ok=True)
-
+    Args:
+        source_dir: Directory containing source images
+        output_dir: Directory the tiles and manifests go to
+        base_url: Base URL the manifests will carry
+        backend: 'libvips' or 'iiif'
+    """
     print("=" * 60)
     print("IIIF Tile Generator for Telar")
     print("=" * 60)
@@ -312,17 +268,27 @@ def generate_iiif_tiles(source_dir='telar-content/objects', output_dir='iiif/obj
     print("=" * 60)
     print()
 
+
+def _select_objects(filter_objects):
+    """
+    Choose the objects this run will generate tiles for.
+
+    Args:
+        filter_objects: Comma-separated string of object IDs, or None for all
+
+    Returns:
+        list: Object IDs to process, empty when there is nothing to do
+        None: objects.json could not be read
+    """
     # Load objects from objects.json (CSV-driven approach)
-    print("📋 Loading objects from objects.json...")
     objects_needing_tiles = load_objects_needing_tiles()
 
     if objects_needing_tiles is None:
-        print("❌ Could not load objects.json")
-        return False
+        return None
 
     if not objects_needing_tiles:
         print("ℹ️  No objects need IIIF tiles (all use external manifests)")
-        return True
+        return []
 
     # Filter to requested object IDs if --objects was provided
     if filter_objects:
@@ -330,7 +296,138 @@ def generate_iiif_tiles(source_dir='telar-content/objects', output_dir='iiif/obj
         objects_needing_tiles = [o for o in objects_needing_tiles if o in requested]
         if not objects_needing_tiles:
             print(f"ℹ️  No matching objects found for: {filter_objects}")
-            return True
+
+    return objects_needing_tiles
+
+
+def _generate_for_object(image_file, object_output, object_id, base_url, backend):
+    """
+    Run one source file through the pipeline its format calls for.
+
+    Args:
+        image_file: Path to the source file
+        object_output: Output directory for this object
+        object_id: Object identifier
+        base_url: Base URL for the site
+        backend: 'libvips' or 'iiif'
+
+    Returns:
+        'processed' or 'skipped'
+    """
+    # PDF files get multi-page processing; everything else is a single image
+    if image_file.suffix.lower() == '.pdf':
+        try:
+            from process_pdf import process_pdf_object
+            process_pdf_object(image_file, object_output, object_id, base_url)
+            print(f"  ✓ Generated multi-page tiles for {object_id}")
+            return 'processed'
+        except ImportError:
+            print(f"  ❌ PyMuPDF not installed — cannot process {image_file.name}")
+            return 'skipped'
+
+    generate_iiif_for_image(image_file, object_output, object_id, base_url, backend)
+    print(f"  ✓ Generated tiles for {object_id}")
+    return 'processed'
+
+
+def _process_object(object_id, source_dir, output_path, base_url, backend):
+    """
+    Find one object's source file and rebuild its tile tree from scratch.
+
+    A failure here is one object's, not the run's: it is reported and the
+    caller moves on to the next.
+
+    Args:
+        object_id: Object identifier
+        source_dir: Directory to search for the source file
+        output_path: Parent directory of every object's tile tree
+        base_url: Base URL for the site
+        backend: 'libvips' or 'iiif'
+
+    Returns:
+        'processed', 'skipped', or 'rejected' for an out-of-bounds output path,
+        which counts as neither
+    """
+    # Find image file for this object
+    image_file = find_image_for_object(object_id, source_dir)
+
+    if not image_file:
+        print(f"  ⚠️  No image file found for {object_id}")
+        print(f"      Checked: {object_id}.jpg, .jpeg, .png, .heic, .heif, .webp, .tif, .tiff, .pdf")
+        print(f"      The name before the extension must match {object_id} exactly, including capitalisation.")
+        print()
+        return 'skipped'
+
+    print(f"  Found: {image_file.name}")
+
+    # Output directory for this object
+    object_output = output_path / object_id
+
+    # Boundary guard (belt-and-suspenders): never rmtree/mkdir outside the
+    # output directory, whatever the object_id resolved to.
+    if not object_output.resolve().is_relative_to(output_path.resolve()):
+        print(f"  [WARNING] Skipping object with out-of-bounds output path: {object_id!r}")
+        print()
+        return 'rejected'
+
+    try:
+        # Remove existing output if present
+        if object_output.exists():
+            shutil.rmtree(object_output)
+
+        object_output.mkdir(parents=True, exist_ok=True)
+
+        outcome = _generate_for_object(image_file, object_output, object_id,
+                                       base_url, backend)
+        print()
+        return outcome
+
+    except Exception as e:
+        print(f"  ❌ Error processing {image_file.name}: {e}")
+        import traceback
+        traceback.print_exc()
+        print()
+        return 'skipped'
+
+
+def generate_iiif_tiles(source_dir='telar-content/objects', output_dir='iiif/objects', base_url=None, filter_objects=None):
+    """
+    Generate IIIF tiles for objects listed in objects.json
+
+    Args:
+        source_dir: Directory containing source images (default: telar-content/objects)
+        output_dir: Directory to output IIIF tiles and manifests (default: iiif/objects)
+        base_url: Base URL for the site
+        filter_objects: Comma-separated string of object IDs to process (default: None = all)
+    """
+    backend = check_dependencies()
+    if not backend:
+        return False
+
+    source_path = Path(source_dir)
+    output_path = Path(output_dir)
+
+    if not source_path.exists():
+        print(f"❌ Source directory {source_dir} does not exist.")
+        print(f"   Please create it and add images, or use --source-dir to specify a different location.")
+        return False
+
+    base_url = _resolve_base_url(base_url)
+
+    # Create output directory
+    output_path.mkdir(parents=True, exist_ok=True)
+
+    _print_run_banner(source_dir, output_dir, base_url, backend)
+
+    print("📋 Loading objects from objects.json...")
+    objects_needing_tiles = _select_objects(filter_objects)
+
+    if objects_needing_tiles is None:
+        print("❌ Could not load objects.json")
+        return False
+
+    if not objects_needing_tiles:
+        return True
 
     print(f"✓ Found {len(objects_needing_tiles)} objects needing tiles\n")
 
@@ -341,59 +438,11 @@ def generate_iiif_tiles(source_dir='telar-content/objects', output_dir='iiif/obj
     for i, object_id in enumerate(objects_needing_tiles, 1):
         print(f"[{i}/{len(objects_needing_tiles)}] Processing {object_id}...")
 
-        # Find image file for this object
-        image_file = find_image_for_object(object_id, source_dir)
-
-        if not image_file:
-            print(f"  ⚠️  No image file found for {object_id}")
-            print(f"      Checked: {object_id}.jpg, .jpeg, .png, .heic, .heif, .webp, .tif, .tiff, .pdf (case-insensitive)")
+        outcome = _process_object(object_id, source_dir, output_path, base_url, backend)
+        if outcome == 'processed':
+            processed_count += 1
+        elif outcome == 'skipped':
             skipped_count += 1
-            print()
-            continue
-
-        print(f"  Found: {image_file.name}")
-
-        # Output directory for this object
-        object_output = output_path / object_id
-
-        # Boundary guard (belt-and-suspenders): never rmtree/mkdir outside the
-        # output directory, whatever the object_id resolved to.
-        if not object_output.resolve().is_relative_to(output_path.resolve()):
-            print(f"  [WARNING] Skipping object with out-of-bounds output path: {object_id!r}")
-            print()
-            continue
-
-        try:
-            # Remove existing output if present
-            if object_output.exists():
-                shutil.rmtree(object_output)
-
-            object_output.mkdir(parents=True, exist_ok=True)
-
-            # PDF files get multi-page processing; everything else is a single image
-            if image_file.suffix.lower() == '.pdf':
-                try:
-                    from process_pdf import process_pdf_object
-                    process_pdf_object(image_file, object_output, object_id, base_url, backend)
-                    print(f"  ✓ Generated multi-page tiles for {object_id}")
-                    processed_count += 1
-                except ImportError:
-                    print(f"  ❌ PyMuPDF not installed — cannot process {image_file.name}")
-                    skipped_count += 1
-            else:
-                generate_iiif_for_image(image_file, object_output, object_id, base_url, backend)
-                print(f"  ✓ Generated tiles for {object_id}")
-                processed_count += 1
-
-            print()
-
-        except Exception as e:
-            print(f"  ❌ Error processing {image_file.name}: {e}")
-            import traceback
-            traceback.print_exc()
-            skipped_count += 1
-            print()
-            continue
 
     print("=" * 60)
     print("✓ IIIF generation complete!")

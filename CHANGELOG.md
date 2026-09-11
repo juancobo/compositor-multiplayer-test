@@ -4,6 +4,172 @@ All notable changes to Telar will be documented in this file.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-09-09
+
+Migration consolidation and stewardship release. This release rebuilds the upgrade path: one migration now carries a pre-v0.9.0 site forward where eighteen did, the engine reads the chain off the migration files instead of a hand-kept list, and a site's `scripts/upgrade.py` downloads and runs the newest release's verified tooling rather than the aging copy it came with. The encryption step now finds a protected story at the page Jekyll actually produced, so a story whose identifier contains an underscore builds again. The JavaScript that lived inside six layouts and includes now ships as bundles. Telar now needs Ruby 3.2, and the dependency floors move. The upgrade delivers every framework file on its own; you recopy three workflow files by hand (see Notes).
+
+### Added
+
+- **A carousel item can declare its size.** When an item gives `width` and `height`, the build never opens the image to measure it. Until now the build downloaded every carousel image just to read its aspect ratio, ten of them per story on a site with demo content, each with a ten-second timeout; offline, the fetch failed silently and the carousel fell back to its default height, so a carousel's layout depended on whether the build machine could reach the images that day. An item that declares nothing, or only one value, still goes through the measurement. The published demo bundles now carry the dimensions, so a site with demo content fetches nothing at build time on any framework version from 0.6.0 onward.
+
+### Changed
+
+- **Eighteen upgrade steps become one.** A site on any release from 0.2.0-beta to 0.8.1-beta now reaches 0.9.0-beta in a single hop. We checked the new step file by file against the old chain from every entry version and content state, and checked that the site it leaves still builds. The manual instructions collapsed with it: a site entering at 0.2.0-beta used to receive 43 separate instructions, among them three separate demands to replace the same workflow file and feature tours for releases it had never run. It now receives four, plus the demo-content notice. Two of the old instructions were also wrong: they pointed at a workflow file and a documentation page that a site at that version cannot use.
+- **`scripts/upgrade.py` is now a launcher.** A site's copy of the upgrade tooling knows only the releases that existed when someone made the copy, so a site created at an older version could ask its own tooling, hear that it was current, and stay several releases behind while reporting success. `scripts/upgrade.py` now resolves the newest release, downloads its tooling, verifies the SHA-256, and runs the engine, `scripts/telar_upgrade.py`, from there, so a local upgrade always runs current code. After a full upgrade on a site that holds the launcher, the engine retires the site's own `scripts/migrations/` directory, since the migrations that run come down with the verified engine.
+- **The engine discovers the upgrade chain from the migration files.** It reads the chain and the latest version off `scripts/migrations/` rather than a list kept by hand, so a migration cannot ship unregistered (which is what stopped v1.6.0's upgrade), and a chain with a gap or a duplicate entry point stops at once instead of running short and reporting success.
+- **The engine accepts a `v`-prefixed version.** A `_config.yml` that reads `version: v1.6.2` now counts as that version instead of triggering an "unsupported version" report.
+- **The build stops on a Jekyll destination conflict.** Jekyll reports two files claiming the same destination as a warning and then exits successfully, leaving a page silently missing from the site. The build workflow now reads the build log and fails on that warning, because on a site with protected stories the missing page can be the one a story's ciphertext lands on.
+- **Page JavaScript has moved out of the layouts.** The object page, the home page, the objects index, the IIIF URL warning, the objects filter, and the share panel are now ES modules that esbuild bundles, one bundle per page, each declared in `package.json` and built by `npm run build:js`. The layouts and includes hand their data to the bundle in a JSON block instead of setting Liquid-written globals. Behavior does not change, and the layouts load the same script paths as before. Two consequences for sites that have gone beyond the template: if you have customized `_layouts/object.html`, `_layouts/index.html`, or `_layouts/objects-index.html`, the whole tail of the file changes on upgrade; and site JavaScript that read `window.TelarIIIF`, `window.objectsData`, or `window.telarIIIFWarningConfig` will not find them any more. We never documented any of the three.
+- **Telar needs Ruby 3.2.** `Gemfile` now declares `ruby ">= 3.2", "< 4.0"`, and a new `.ruby-version` names 3.2.11, the interpreter CI builds with. `Gemfile.lock` resolves `public_suffix` 7, which needs Ruby 3.2; on an older Ruby, bundler did not fail but quietly resolved that gem back down and rewrote the lock file, so you could commit a lock that one machine had constrained and nothing would notice.
+- **Dependency floors move up.** Python: pandas 3.0.5, markdown 3.10.3, cryptography 50.0.1, Pillow 12.3.0, PyMuPDF 1.28.2, pillow-heif 1.6.0, pytest 9.1.1, playwright 1.62.0, pytest-playwright 0.9.0. npm: Lenis 1.3.26, esbuild 0.28.2, jsdom 30.0.1, vitest 4.1.11. Behavior does not change.
+- **Action pins move up** in all three workflows: `actions/checkout` v7, `actions/setup-python` v7, `actions/setup-node` v7, `actions/cache` v6, and `ruby/setup-ruby` at v1.321.0, still pinned by commit SHA.
+
+### Fixed
+
+- **A protected story whose identifier contains an underscore.** As it generates the site, `generate_collections.py` now records every story's rendered page under `_data/telar-build/`, and the encryption step reads that record instead of deriving a URL from the story identifier. A story identified as `my_story` renders at `/stories/my-story/`, and the encryption step used to look for it at the unslugified path and fail to find it. Two refusals come with the fix, both before the build writes any file: when two stories would render at the same page, the build stops and names both identifiers and the shared URL, where before it published one story and gave the other no page at all; and an authored page can no longer declare a story's URL as its own permalink and take that destination from the story.
+- **The build clears protected stories' temporary pages unconditionally.** Telar renders each protected story's steps into a temporary page so the build's encryption step can read them, encrypt them into the story, and delete the page. That page holds the steps as plaintext and must never reach your published site. We found two conditions that could leave one behind, a build run before `project.json` existed and a build run with stories skipped, and nothing downstream would then remove it. The build now clears the pages at its start, before either condition can apply, and a build that still carries one with no protected story to claim it stops and names the pages instead of publishing them. You need to do nothing: a site that publishes through the "Build and Deploy Telar Site" workflow could not reach this, since git does not track the directory these pages live in and every run starts from a fresh checkout and regenerates the data files first. Reaching it meant building locally, in a working tree that already held one of these pages, and publishing that build by hand.
+- **Whole-word search on the objects index.** The filter sent a query to the search index only in its prefix form, which bypasses the stemmer and matches against stems, so any whole word the English stemmer shortens found nothing: "landscape", "calibration", and any name it truncates returned no results. The filter now sends both the bare word and the prefix, so a whole word matches through the stemmer and a partial word still matches as a prefix.
+- **Coordinates copied from a single-page object.** The copy button appended a page number to the coordinates of objects that have only one page. It now appends a page number only for multi-page objects; a multi-page PDF still copies its page.
+- **PDF pages declared a single image size.** Each page's `info.json` listed only the smallest derivative that the tiler itself wrote, so the viewer and any tool that reads the manifest had a smaller thumbnail to choose from than the tiles on disk offered. Every page, and the object's root `info.json`, now declares all of the pre-generated sizes. Existing tile sets keep their old `info.json` until the site regenerates tiles, which the build workflow does when the images change.
+- **A framework file that is an image now reaches the site.** The upgrade decoded every file it fetched as text, so it could not deliver a binary framework file at all, and the failure aborted the upgrade. It now carries fetched files as bytes where they are not text, through the staged write and the rollback backup alike.
+- **A failed download no longer counts as a change applied.** Migrations now report a failed fetch in wording the engine reads as a failure, so an upgrade stops rather than reporting success without having delivered the file.
+- **The upgrade speaks the site's language.** The records a failed upgrade writes into the upgrade summary, which you commit to your own repository, and the console output of the upgrade's steps now follow `telar_language` instead of appearing in English on a Spanish site.
+
+### Removed
+
+- **`assets/js/iiif-thumbnails.js`.** The thumbnail resolver it published as `window.TelarIIIF` now lives in `assets/js/iiif-thumbnails/`, and the home page and the objects index bundle it. Those two pages were its only readers.
+- **`scripts/telar/processors/objects.py`.** The package at `scripts/telar/processors/objects/` replaces it. The upgrade deletes the old file as well as installing the package, since a site that holds both would import the package and leave the file inert but present.
+- **The eighteen individual pre-0.9.0 migration modules**, `v020_to_v030.py` through `v081_to_v090.py`. The single `v020_to_v090.py` replaces them.
+
+### Notes
+
+- The "Upgrade Telar" workflow upgrades a site from v1.6.2 on its own, and chains through from earlier versions. Migration script: `scripts/migrations/v162_to_v170.py`.
+- **You recopy three workflow files by hand** from the template unless you upgrade through the Telar Compositor, which updates all three on its own. GitHub does not allow the upgrade workflow to modify workflow files: `.github/workflows/build.yml` (the destination-conflict check and the new action pins), `.github/workflows/upgrade.yml` (it now runs the engine rather than the launcher, which would otherwise download the tooling a second time), and `.github/workflows/telar-tests.yml` (action pins).
+- **Upgrading locally** now needs Ruby 3.2 or newer, and one extra step for a site that has never used the workflow: a site's own upgrade tooling knows only the releases that existed when someone copied it, so it cannot discover this release by itself. Install this release's `scripts/upgrade.py` once; from then on the launcher fetches the current tooling every time.
+
+## [1.6.2] - 2026-07-17
+
+Upgrade environment repair release. Fixes the "Upgrade Telar" GitHub Actions workflow, which has failed with a Python `ModuleNotFoundError` for every site upgrading to v1.5.0 or later — the workflow installed only two of the packages the upgrade's data-regeneration step needs. `upgrade.py` now installs its own dependencies as a fallback, so upgrades succeed even on sites whose workflow file predates this fix (GitHub does not allow automated upgrades to modify workflow files). Also repairs two regressions from earlier releases: a `package-lock.json` left out of sync by the v1.6.0 upgrade, and a missing guard that let Telar's internal framework tests run — and fail — on user sites. Tooling and workflows only — no site content, configuration, or display changes.
+
+### Fixed
+
+- **Upgrade workflow `ModuleNotFoundError`.** The "Upgrade Telar" GitHub Actions workflow installed only `pyyaml` and `pandas`, but the upgrade's data-regeneration step also needs `markdown`, `Pillow`, `jinja2`, and `cryptography`. No workflow-driven upgrade targeting v1.5.0 or later could have succeeded. The workflow now installs the full `requirements.txt`, matching the build workflow.
+- **Upgrade tooling now self-sufficient.** `upgrade.py` installs its own dependencies from the release's tooling bundle before regenerating data, with a fallback to the site's own copy. This means upgrades succeed even on sites that haven't recopied the fixed workflow file above.
+- **Corrected `package-lock.json`.** The v1.6.0 upgrade left `package-lock.json` out of sync with `package.json`, which broke `npm ci` in site test workflows. This release ships a regenerated, matching pair, and the v1.6.2 migration re-applies both together on upgrade.
+- **Framework tests no longer run on user sites.** A guard that keeps Telar's own test suite from running on user sites was dropped in v1.5.0, causing spurious test-failure emails whenever dependabot opened a pull request on a user site. The guard is restored.
+- **No more duplicate upgrade issues.** Re-running the "Upgrade Telar" workflow no longer files a second upgrade issue alongside an existing open one for the same version.
+
+### Removed
+
+- **`.github/dependabot.yml`.** Dependency updates are managed through the Telar release process, not per-site. The file is removed from the template and, via the v1.6.2 migration, from existing user sites. Repository-level GitHub security alerts are unaffected.
+
+### Notes
+
+- Migration script `scripts/migrations/v161_to_v162.py` upgrades automatically from v1.6.1 (and chains through from earlier versions). Two manual steps: recopying `.github/workflows/upgrade.yml` from the template is recommended but not urgent, since `upgrade.py` now self-installs its dependencies regardless; recopying `.github/workflows/telar-tests.yml` stops Telar's framework tests from running on your site. The `dependabot.yml` removal is informational only.
+- New consistency tests run in Telar's own CI on every pull request to catch this class of workflow/dependency mismatch before it ships again.
+
+## [1.6.1] - 2026-07-11
+
+Upgrade-tooling fix release. The v1.6.0 upgrade could not actually be applied: the upgrade script never registered the v1.6.0 migration, so direct upgrade runs stopped at v1.5.4 while reporting success — and the release was missing the verified tooling package the "Upgrade Telar" workflow downloads, so workflow runs failed before making any changes. Both are fixed; upgrading to v1.6.1 applies everything v1.6.0 contained. No site content, configuration, or display changes.
+
+### Fixed
+
+- **Upgrade chain repaired.** `scripts/upgrade.py` now registers the v1.5.4 → v1.6.0 migration (the migration itself shipped with v1.6.0 but was never wired in) and the new v1.6.0 → v1.6.1 step. Upgrades from any earlier version now run through to v1.6.1 and stamp the version they actually installed.
+- **Verified tooling package published.** The `telar-scripts-v1.6.1.tar.gz` release asset and its checksum, which the "Upgrade Telar" workflow requires since v1.5.0, ship with this release (v1.6.0 shipped without them, so the workflow failed closed before touching any site).
+
+### Notes
+
+- If an upgrade run reported success but left your site at v1.5.4, run the upgrade again — the chain now continues through to v1.6.1. If the "Upgrade Telar" workflow failed with a download error, that was this bug.
+- No site was ever left broken or half-upgraded: the workflow path failed before starting, and the direct path completed a valid upgrade to v1.5.4.
+
+## [1.6.0] - 2026-07-10
+
+Code health release. Housekeeping across the whole framework — verified dead-code removal, consolidation of duplicated logic, honest labelling of generated vs source files — plus a rebuilt private-stories pipeline, a localization sweep, and a long tail of fixes. Framework files and language packs upgrade automatically; one manual step is required for sites that use private stories (see Notes).
+
+### Changed
+
+- **Private stories rebuilt.** Encryption now happens after the site is built, from the fully rendered page: unlocked stories render glossary links, LaTeX, and localized errors exactly like open stories. The build scans its own output for private content before publishing, and a site with private stories and an outdated build workflow fails on purpose rather than publishing unprotected.
+- **Localization sweep.** Interface text that was hardcoded in English now follows the site language (media-type labels, audio controls, story chrome, glossary headings, panel errors, carousel controls, degraded-mode navigation, upgrade alerts, embed banner fallback); pipeline warnings and the upgrade summary are generated in the site's language.
+- **Theme colours where they belong.** Headings, glossary letters, filter toggles, and panel blockquotes follow the active theme; DEMO labels use the brand colour; the accordion focus ring is visible again.
+- **Code health.** Over 750 lines of verified dead code removed; duplicated logic consolidated to single homes (media-type lists, SCSS mixins, pipeline helpers, IIIF thumbnail resolution, object-page theme/video logic, KaTeX configuration); generated files carry generated-file banners and are marked linguist-generated; comments state constraints instead of narrating history. No reader-facing changes.
+
+### Fixed
+
+- Alt text from the objects CSV now reaches object pages and story steps (from Ana María Cárdenas Gasca's fix).
+- Audio clips honour `clip_start` on first play, not only after looping.
+- LaTeX in a step's question or answer (without layer text) now loads the renderer.
+- Local tile generation without libvips produces tiles the viewer can actually request; the generator names its backend and recommends libvips.
+- The objects page no longer makes doomed image-server requests for video/audio objects; thumbnail resolution is hardened across IIIF profile variants.
+- Panels: no instance leak on reopen, state stays in sync on outside dismissal, close icon shows in vertical/embed layouts.
+- Embedded stories use the site-wide 1024px responsive boundary; button navigation starts from the intro card; uppercase audio extensions recognised; palette-transparency images composite onto white; a text step without coordinates shows the full object; title-card text renders as plain text per its contract.
+
+### Notes
+
+- **Manual step for private-story sites:** v1.6.0's build workflow adds the encryption step, and GitHub does not allow automated upgrades to modify workflow files — recopy `build.yml` from the template (the Compositor does this automatically). Until then, marking a story `private: yes` fails the build by design. See the release notes for details.
+- Language packs are replaced wholesale on upgrade, as in previous releases — re-apply customisations.
+- Known issues: two long-standing story-engine behaviours (a card briefly lingering over the title after "Back to Start"; the URL step fragment not updating during ordinary scrolling) ship documented, to be fixed at the root by a planned story-engine restructure.
+
+## [1.5.4] - 2026-06-29
+
+CI/build fix release. Adds a GitHub Pages concurrency group to the build workflow so rapid successive builds of the same repository no longer race on Pages' one-deployment-per-repo limit. CI only — no content, schema, or configuration changes. Upgrade in place or simply redeploy.
+
+### Fixed
+
+- **Spurious "build failed" emails on rapid successive builds.** GitHub Pages allows only one in-progress deployment per repository, so when several builds started within the same second (for example, when a new site is created and multiple commits plus a manual run land together) the losing runs failed their "Deploy to GitHub Pages" step and emailed the owner, even though the site deployed correctly. Build runs are now grouped per branch with a `concurrency` setting and superseded runs are cancelled, so the newest build wins cleanly with no failure noise.
+
+### Notes
+
+- The only changed framework file is `.github/workflows/build.yml`. The Telar Compositor updates it automatically on upgrade; sites upgrading via the "Upgrade Telar" Actions workflow or locally must add the `concurrency` block by hand, since GitHub does not allow automated upgrades to modify workflow files (see the release notes for the exact snippet).
+
+## [1.5.3] - 2026-06-23
+
+Internationalization fix release. Built-in interface text that still showed in English on Spanish-language sites (`telar_language: es`) now follows the site language. Display only — no content, schema, or configuration changes. Upgrade in place or simply redeploy.
+
+### Fixed
+
+- **Interface text now follows the site language.** Several built-in strings were hardcoded in English and stayed untranslated on Spanish sites: the "Back to Collection" and "Back to Glossary" links, the coordinate tool button with its Copy X / Y / Zoom and copy-manifest tooltips, the "Image Viewer Unavailable" alerts, the Google Sheets and theme configuration-error banners, the thumbnail "Loading..." placeholders, and the footer credit line. They now read from the language pack and follow `telar_language`.
+- **Objects and glossary headings now translated.** The objects and glossary page headings, and the Medium/Genre and media-type filter labels on the objects page, now follow the site language instead of showing in English.
+- **Duplicate browser-tab title on translated pages.** Translated pages emitted two `<title>` tags, and the second (added by the SEO plugin) was always English. Each page now has a single, language-aware title. The home, objects, and glossary browser-tab titles follow the site language through a new optional `title_key` field (see Migration).
+
+### Changed
+
+- **Objects page wording (English sites).** The objects page now takes its heading and browser-tab title from the language pack: the browser-tab title reads "Objects" (was "Objects in the Stories") and the page heading reads "See the objects behind the stories". Spanish sites already used these strings.
+
+### Notes
+
+- Social-share preview titles (`og:title` / `twitter:title`) still come from the static English page title and remain English on translated sites. The SEO plugin binds them to page front matter and cannot suppress just the social title; this is a known, separate limitation.
+
+## [1.5.2] - 2026-06-13
+
+Small fix release for the validation warning banners. Display only — no content changes and no manual steps. Upgrade in place or simply redeploy.
+
+### Fixed
+
+- **Glossary warning message.** When a story references a glossary term that doesn't exist, the warning showed a literal `{{ file_path }}` placeholder and pointed only to `telar-content/texts/glossary/`. It now names the missing term cleanly and points to your glossary spreadsheet as well as the markdown folder.
+- **Story banner heading shown twice.** The warning banner on a story's intro card repeated the same line as both its heading and its description; it now has a proper heading.
+- **Homepage warning banners now translated.** The "Object configuration issues detected" and "Story configuration issues detected" banners on the homepage (headings and the "Navigate to ... to see more details." line) were hardcoded in English; they now follow the site language.
+
+### Dependencies
+
+- Routine dependency updates: `lenis`, `esbuild`, `vitest`, `@vimeo/player` (npm); `cryptography`, `jinja2`, `pillow-heif`, `playwright`, `pyyaml` (Python); `ruby/setup-ruby` (CI). No behavior change.
+
+### Notes
+
+- The README version badge had lagged at 1.4.0 through the last two releases; it is now correct.
+
+## [1.5.1] - 2026-06-10
+
+Small fix release for glossary auto-linking. The `[[term]]` syntax now works in story step texts, and glossary terms match regardless of letter case. Runtime and tooling only — no content changes and no migration. Upgrade in place or simply redeploy.
+
+### Fixed
+
+- **Glossary links in story step texts.** Writing `[[term]]` in a story step's answer text now creates a glossary link, just as it already did inside layer panels. Previously the brackets published as plain text. The question line is a heading and is intentionally left as plain text.
+- **Case-insensitive glossary terms.** `[[Term]]`, `[[term]]`, and `[[TERM]]` now all resolve to the same glossary entry, matching whatever id the glossary defines (so an acronym written `[[IIIF]]` links correctly). The link points at the glossary entry's own page regardless of how the term was typed.
+
+### Notes
+
+- In password-protected stories, a `[[term]]` in the step text shows as plain text (the term's name) rather than a clickable link. Glossary links inside layer panels still work in protected stories. (Inline glossary links in the step texts of protected stories may come in a later release.)
+
 ## [1.5.0] - 2026-06-06
 
 Robustness and security release. Runtime and tooling only — no content changes; existing stories, objects, and configuration continue to work unchanged. This release hardens the build pipeline, the story viewer, and the automatic upgrade workflow, adds defensive input handling and output escaping throughout, and removes the last third-party CDN dependency by vendoring the audio waveform library. The automatic upgrade applies everything except two manual steps (see Migration).
