@@ -1,6 +1,7 @@
 ---
 layout: index
 title: Home
+title_key: navigation.home
 ---
 
 {% assign lang = site.data.languages[site.telar_language] | default: site.data.languages.en %}
@@ -16,4 +17,4 @@ title: Home
   tu contenido de bienvenida aquí en markdown.
 -->
 
-{{ lang.index_page.welcome | markdownify }}
+{{ lang.index_page.welcome | default: site.data.languages.en.index_page.welcome | markdownify }}
