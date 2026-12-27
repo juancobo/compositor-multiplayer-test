@@ -1,3 +1,4 @@
 order,story_id,title,subtitle,byline,private,show_sections
 orden,id_historia,titulo,subtitulo,firma,privada,mostrar_secciones
-0,blank_template,Story,Hello,,,
+0,t158-second-story,T158 second story,,,,
+1,blank_template,Story,Hello,UAT byline,,

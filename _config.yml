@@ -3,12 +3,12 @@
 
 # Site Settings
 title: "Telar"
-description: "Telar (Spanish for 'loom') is a static site generator built on Jekyll that weaves together IIIF images, text, and layered contextual information into interactive digital narrative exhibitions. <a href='https://github.com/UCSB-AMPLab/telar'>Telar</a> is a project of <a href='https://neogranadina.org'>Neogranadina</a>, the <a href='https://ampl.clair.ucsb.edu/'>UCSB Archives, Memory, and Preservation Lab</a>, and the <a href='https://liberalarts.utexas.edu/history/'>UT Archives, Mapping, and Pedagogy Lab</a>."
+description: "Telar (Spanish for 'loom') is a static site generator built on Jekyll that weaves together IIIF images, text, and layered contextual information into interactive digital narrative exhibitions. <a href=\"https://github.com/UCSB-AMPLab/telar\">Telar</a> is a project of <a href=\"https://neogranadina.org\">Neogranadina</a>, the <a href=\"https://ampl.clair.ucsb.edu/\">UCSB Archives, Memory, and Preservation Lab</a>, and the <a href=\"https://liberalarts.utexas.edu/history/\">UT Archives, Mapping, and Pedagogy Lab</a>."
 url: "https://juancobo.com"
 baseurl: "/compositor-multiplayer-test"
-author: ""
+author: "T158-my4yoyx5"
 email: ""
-telar_theme: "trama" # Options: trama, paisajes, neogranadina, santa-barbara, austin, or custom
+telar_theme: "trama"
 logo: ""
 telar_language: es
 collection_mode: false
@@ -30,7 +30,7 @@ collection_interface:
 # Story Protection (optional)
 # Stories with protected=yes in project.csv will be encrypted.
 # Viewers need this key to unlock protected stories.
-story_key: test
+story_key: "test"
 
 # Google Sheets Integration (optional)
 # Manage content via Google Sheets instead of editing CSV files directly.
