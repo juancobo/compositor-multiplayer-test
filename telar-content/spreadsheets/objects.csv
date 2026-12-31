@@ -5,3 +5,4 @@ id_objeto,titulo,texto_alt,destacado,creador,descripcion,url_fuente,periodo,año
 telar-placeholder,Telar placeholder alalala,Telar placeholder,,Adelaida Ávila,I'm typing here!,,,2026,,,Archivo General de la Nación,Courtesy of Neogranadina (UAT #23),,
 image,image,image,,,,,,,,,,,,
 sharing-test,Test image for sharing,Test image for sharing,,Telar,"A drawing of circles, made to test the sharing of images.",,,,,,,,,
+test-image-for,Test image for sharing,Test image for sharing,,Telar,"A drawing of circles, made to test the sharing of images.",https://juancobo.com/compositor-multiplayer-test/iiif/objects/sharing-test/manifest.json,,,,,,,,
