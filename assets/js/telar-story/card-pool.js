@@ -68,7 +68,7 @@
  * getCardMessiness) are unit-tested. DOM-interacting functions are
  * acceptance-tested against the running site.
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 import { state, moveSeconds } from './state.js';
@@ -93,6 +93,7 @@ import { MediaPlate } from './plates/media-plate.js';
 import { VideoPlate } from './plates/video-plate.js';
 import { AudioPlate } from './plates/audio-plate.js';
 import { IiifPlate } from './plates/iiif-plate.js';
+import { loadNextCardImage } from './next-card.js';
 
 // ── Z-index scenes ────────────────────────────────────────────────────────────
 //
@@ -2015,7 +2016,8 @@ function _warmScene(targetScene) {
 
 /**
  * Preload plates for nearby scenes.
- * Respects the viewer pool cap, state.config.maxViewerCards.
+ * Respects the viewer pool cap, state.config.maxViewerCards. From the step
+ * before the last on, the next-story card's picture is fetched too.
  *
  * Creates IIIF wrapper instances for scenes near the current scene so they are
  * initialised and ready when the user navigates to them.
@@ -2027,6 +2029,8 @@ function _warmScene(targetScene) {
  * @param {number} behind - Scenes to keep behind
  */
 export function preloadAhead(currentIndex, ahead, behind) {
+  if (currentIndex >= _stepsData.length - 2) loadNextCardImage();
+
   const currentScene = getSceneIndex(currentIndex);
   if (currentScene < 0) return;
 

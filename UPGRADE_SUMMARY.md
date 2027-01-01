@@ -1,84 +1,79 @@
 ---
 layout: default
-title: Upgrade Summary
+title: Resumen de actualización
 ---
 
-## Upgrade Summary
-- **From:** 1.0.0-beta
-- **To:** 1.1.0
-- **Date:** 2026-04-13
-- **Automated changes:** 28
-- **Manual steps:** 1
+## Resumen de actualización
+- **Desde:** 1.8.3
+- **Hasta:** 1.8.4
+- **Fecha:** 2027-01-01
+- **Cambios automatizados:** 36
+- **Pasos manuales:** 1
 
-## Automated Changes Applied
+## Cambios automatizados aplicados
 
-### Configuration (2 files)
+### Configuración (6 archivos)
 
-- [x] Added collection_mode: false to _config.yml (after telar_language)
-- [x] Updated _config.yml: version 1.1.0 (2026-04-13)
+- [x] Se actualizó package.json
+- [x] Se actualizó package-lock.json
+- [x] Se actualizó _data/languages/en.yml
+- [x] Se actualizó _data/languages/es.yml
+- [x] Se actualizó _data/glossary_kinds.yml
+- [x] Se actualizó _data/glossary_icons.yml
 
-### Layouts (2 files)
+### Layouts (3 archivos)
 
-- [x] Updated _layouts/index.html - Homepage with collection mode branch
-- [x] Updated _sass/_layout.scss - Layout styles (collection mode)
+- [x] Se actualizó _layouts/story.html
+- [x] Se actualizó _layouts/default.html
+- [x] Se actualizó _layouts/index.html
 
-### Includes (3 files)
+### Includes (3 archivos)
 
-- [x] Updated _includes/panels.html - Panels with data-telar-panel attributes
-- [x] Updated _includes/share-panel.html - Share panel with "this view" tab
-- [x] Updated _includes/widgets/bibliography.html - Bibliography widget template (new)
+- [x] Se actualizó _includes/next-story-card.html
+- [x] Se actualizó _includes/widgets/glossary.html
+- [x] Se actualizó _includes/glossary-kind-icons.html
 
-### Styles (4 files)
+### Estilos (4 archivos)
 
-- [x] Updated _sass/_panels.scss - Panel styles (bibliography max-width)
-- [x] Updated _sass/_story.scss - Story styles (title cards)
-- [x] Updated _sass/_viewer.scss - Viewer styles (Tify background fix)
-- [x] Updated _sass/_widgets.scss - Widget styles (bibliography hanging indent)
+- [x] Se actualizó _sass/_story.scss
+- [x] Se actualizó _sass/_responsive.scss
+- [x] Se actualizó _sass/_share.scss
+- [x] Se actualizó _sass/_panels.scss
 
-### Scripts (12 files)
+### Scripts (17 archivos)
 
-- [x] Updated assets/js/share-panel.js - Share panel (deep link support)
-- [x] Updated assets/js/telar-story.js - Bundled story JS
-- [x] Updated assets/js/telar-story.js.map - Source map
-- [x] Updated assets/js/telar-story/main.js - Story entry point (deep link init)
-- [x] Updated assets/js/telar-story/card-pool.js - Card pool (title cards, media deactivation)
-- [x] Updated assets/js/telar-story/deep-link.js - Deep linking module (new)
-- [x] Updated assets/js/telar-story/navigation.js - Navigation (panel keyboard scroll, hash writes)
-- [x] Updated assets/js/telar-story/panels.js - Panels (glossary deep-link numbers, hash writes)
-- [x] Updated assets/js/telar-story/scroll-engine.js - Scroll engine (panel fix, hash writes)
-- [x] Updated scripts/telar/core.py - Build pipeline (audio manifest generation)
-- [x] Updated scripts/telar/widgets.py - Widget parser (bibliography support)
-- [x] Updated tests/js/card-pool.test.js - Card pool tests (title cards)
+- [x] Se actualizó assets/js/telar-story.js
+- [x] Se actualizó assets/js/telar-story.js.map
+- [x] Se actualizó assets/js/telar-story/next-card.js
+- [x] Se actualizó assets/js/telar-story/state.js
+- [x] Se actualizó assets/js/telar-story/navigation.js
+- [x] Se actualizó assets/js/telar-story/scroll-engine.js
+- [x] Se actualizó assets/js/telar-story/card-pool.js
+- [x] Se actualizó assets/js/telar-story/deep-link.js
+- [x] Se actualizó assets/js/telar-story/plates/video-plate.js
+- [x] Se actualizó assets/js/telar-story/iiif-manifest.js
+- [x] Se actualizó assets/js/object-image.js
+- [x] Se actualizó assets/js/object-image.js.map
+- [x] Se actualizó scripts/telar/glossary.py
+- [x] Se actualizó scripts/telar/glossary_kinds.py
+- [x] Se actualizó scripts/telar/demo.py
+- [x] Se actualizó scripts/telar/iiif_metadata.py
+- [x] Se actualizó scripts/telar/processors/objects/remote.py
 
-### Documentation (1 file)
+### Documentación (3 archivos)
 
-- [x] Updated README.md - README (v1.1.0 features, bilingual)
+- [x] Se actualizó README.md
+- [x] Se actualizó CHANGELOG.md
+- [x] Se actualizó NOTICE
 
-### Other (4 files)
+## Pasos manuales necesarios
 
-- [x] Updated CHANGELOG.md - CHANGELOG (v1.1.0 release notes)
-- [x] Updated tests/unit/test_bibliography_widget.py - Bibliography widget tests (new)
-- [x] Updated _data/languages/en.yml - English strings (collection_mode_heading added)
-- [x] Updated _data/languages/es.yml - Spanish strings (collection_mode_heading added)
+Por favor completa estos pasos:
 
-## Manual Steps Required
+1. **No se requiere ninguna acción.** La versión 1.8.4 agrega, al final de cada historia, una tarjeta que lleva a la siguiente. Solo aparece en los sitios que tienen `story_interface.read_in_order: true` en `_config.yml`. Los enlaces a las entradas del glosario ahora muestran un ícono según el tipo de entrada: un separador de libros para las palabras clave, una hoja de papel para las fuentes primarias, una silueta para las personas y entidades, y un marcador de mapa para los lugares. Los tipos de entrada que hayas creado solo llevan ícono si eliges uno para ellos. Si en la configuración del sitio ocultaste las historias o el enlace a la colección en la página de inicio, ya no aparecen en esa página; por una falla, las versiones anteriores los seguían mostrando. Para que vuelvan a aparecer, activa en el Compositor «Mostrar historias en la página de inicio» o «Mostrar enlace a la colección en la página de inicio» y publica; si editas `_config.yml` a mano, pon `story_interface.show_on_homepage` o `collection_interface.show_link_on_homepage` en `true`. Esta versión también corrige fallas en el desplazamiento, en la vista en teléfonos y en la forma en que se agregan los objetos de demostración a un sitio. La actualización instala los archivos de Telar que cambiaron; el contenido y la configuración del sitio quedan como estaban. ([guía](https://telar.org/guia/configuracion/actualizacion/))
 
-Please complete these after merging:
+## Recursos
 
-1. **New features available after upgrade:**
-
-- **Deep linking**: Your story URLs now update as readers scroll. They can copy and share a URL that points to a specific step, optionally with a panel open. No configuration needed — it works automatically.
-
-- **Title cards**: To add a chapter heading between story steps, leave the object column empty for a step row. The question column becomes the heading text. Title cards work with scroll, keyboard, and button navigation.
-
-- **Collection mode**: To flip your homepage to a collection-first layout, add `collection_mode: true` to `_config.yml` (the upgrade script has already added the flag set to `false`). Objects appear first with large thumbnails; stories appear below with smaller thumbnails.
-
-- **Bibliography styling**: To format references with hanging indent in panel content, wrap them in a `:::bibliography` block in your markdown file.
-
-- **Share panel**: The share panel now includes a "this view" tab that copies the current URL with the reader's exact position. ([guide](https://telar.org/docs))
-
-## Resources
-
-- [Full Documentation](https://telar.org/docs)
+- [Documentación completa](https://telar.org/docs)
 - [CHANGELOG](https://github.com/UCSB-AMPLab/telar/blob/main/CHANGELOG.md)
-- [Report Issues](https://github.com/UCSB-AMPLab/telar/issues)
+- [Reportar problemas](https://github.com/UCSB-AMPLab/telar/issues)

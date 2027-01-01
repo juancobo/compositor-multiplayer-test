@@ -9,7 +9,7 @@
  * and content elements that appear inside panels: footnotes, blockquotes,
  * hyperlinks, images, and glossary inline links.
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 @use 'responsive' as *;
@@ -315,6 +315,72 @@
   }
 }
 
+/* The icon of the entry's kind before a link's text, drawn from the link's
+   data-glossary-kind with the shapes of the glossary callout's icons
+   (_includes/widgets/glossary.html). The callout is a .glossary-inline-link
+   with the attribute too and draws its own icon, so the rule here leaves it
+   out.
+
+   A kind's rule gives the link two custom properties: the icon,
+   --glossary-link-icon, and --glossary-link-show, which turns on the
+   pseudo-element that draws it. The one ::before rule below draws every
+   icon, and a link whose kind has no rule shows none. A site's own kind that
+   has an icon gets its two properties from _includes/glossary-kind-icons.html,
+   in the head of the page, from the drawings of _data/glossary_icons.yml.
+
+   The icon is a mask filled with the link's own colour, so a theme's colours
+   and the link's state apply to it. The colour is painted only inside the
+   icon's square, a little smaller than the mask, because Safari leaves the
+   rest of an inline box unmasked. The pseudo-element is an inline box that
+   holds a word joiner and carries the mask on its padding: the joiner keeps
+   the icon on the line of the link's first word, and the empty alternative
+   text keeps it out of the link's accessible name. Generated content is not
+   selected or copied, so the link's text, copied text and word counts are the
+   author's words. */
+a.glossary-inline-link:not(.glossary-callout)[data-glossary-kind="term"] {
+  --glossary-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.75 3.25h10.5v17.5L12 16.75l-5.25 4z'/%3E%3C/svg%3E");
+  --glossary-link-show: inline;
+}
+
+a.glossary-inline-link:not(.glossary-callout)[data-glossary-kind="source"] {
+  --glossary-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 2.75h7.25l4 4V21.25H6.5z'/%3E%3Cpath d='M13.75 2.75v4h4'/%3E%3Cpath d='M9.25 12.25h5.5M9.25 15.75h5.5'/%3E%3C/svg%3E");
+  --glossary-link-show: inline;
+}
+
+a.glossary-inline-link:not(.glossary-callout)[data-glossary-kind="entity"] {
+  --glossary-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='3.75'/%3E%3Cpath d='M4.75 20.5c.6-3.9 3.6-6 7.25-6s6.65 2.1 7.25 6'/%3E%3C/svg%3E");
+  --glossary-link-show: inline;
+}
+
+a.glossary-inline-link:not(.glossary-callout)[data-glossary-kind="place"] {
+  --glossary-link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21.25s-6.25-6-6.25-11a6.25 6.25 0 0 1 12.5 0c0 5-6.25 11-6.25 11z'/%3E%3Ccircle cx='12' cy='10.25' r='2.25'/%3E%3C/svg%3E");
+  --glossary-link-show: inline;
+}
+
+a.glossary-inline-link:not(.glossary-callout)::before {
+  content: "\2060";
+  content: "\2060" / "";
+  display: var(--glossary-link-show, none);
+  padding-left: calc(0.92em + 0.32em);
+  background: linear-gradient(currentColor, currentColor) no-repeat left 0.02em bottom 0.12em / 0.88em 0.88em;
+  opacity: 0.8;
+  -webkit-mask: var(--glossary-link-icon) no-repeat left 0 bottom 0.1em / 0.92em 0.92em;
+  mask: var(--glossary-link-icon) no-repeat left 0 bottom 0.1em / 0.92em 0.92em;
+  /* A background is not printed unless asked for. */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* In forced colors the icon keeps its own colour and takes the one the
+   browser gives a link. */
+@media (forced-colors: active) {
+  a.glossary-inline-link:not(.glossary-callout)::before {
+    forced-color-adjust: none;
+    color: LinkText;
+    opacity: 1;
+  }
+}
+
 /* Glossary Link Error Indicator (nonexistent terms) */
 .glossary-link-error {
   background-color: #fff3cd;
@@ -392,8 +458,9 @@
   color: var(--color-link);
 }
 
-/* Blockquote Styling */
-.offcanvas-body blockquote {
+/* Blockquote Styling, in the panels and on a glossary entry's own page */
+.offcanvas-body blockquote,
+.glossary-content blockquote {
   margin: 1.5rem 0;
   padding: 1rem 1.5rem;
   border-left: 4px solid;
@@ -420,7 +487,8 @@
   margin-bottom: 0;
 }
 
-.offcanvas-body blockquote p:last-child {
+.offcanvas-body blockquote p:last-child,
+.glossary-content blockquote p:last-child {
   margin-bottom: 0;
 }
 

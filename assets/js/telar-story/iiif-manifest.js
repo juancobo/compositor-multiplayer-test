@@ -18,7 +18,7 @@
  *
  * Ported from the Telar Compositor (TypeScript types stripped; behaviour identical).
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 /**
@@ -47,9 +47,24 @@ export function extractAllPages(manifest) {
 }
 
 /**
+ * The info.json address of an image service, whether it names itself with
+ * `id` (Image API 3) or `@id` (Image API 2) and whether or not the address
+ * already ends in a slash or in info.json. Null when the service has neither.
+ *
+ * @param {unknown} service - One service object, or an array of them
+ * @returns {string | null}
+ */
+function serviceInfoUrl(service) {
+  const entry = Array.isArray(service) ? service[0] : service;
+  const address = entry?.id || entry?.['@id'];
+  if (!address || typeof address !== 'string') return null;
+  return address.replace(/\/+$/, '').replace(/\/info\.json$/, '').replace(/\/+$/, '') + '/info.json';
+}
+
+/**
  * Extract pages from a IIIF Presentation API v3 manifest.
  * Walks manifest.items[*].items[0].items[0].body and prefers
- * body.service[0].id; falls back to deriving info.json from body.id
+ * body.service[0].id or ['@id']; falls back to deriving info.json from body.id
  * when body is a typed Image; final fallback is the raw image URL.
  *
  * @param {Record<string, unknown>} manifest
@@ -70,9 +85,9 @@ export function extractV3Pages(manifest) {
       if (!body) continue;
 
       // Option 1: body.service array with an Image API endpoint
-      const service = body.service;
-      if (service?.[0]?.id) {
-        pages.push({ tileSource: service[0].id + '/info.json' });
+      const infoUrl = serviceInfoUrl(body.service);
+      if (infoUrl) {
+        pages.push({ tileSource: infoUrl });
         continue;
       }
 
@@ -97,7 +112,7 @@ export function extractV3Pages(manifest) {
 /**
  * Extract pages from a IIIF Presentation API v2 manifest.
  * Walks manifest.sequences[0].canvases[*].images[0].resource and prefers
- * service['@id']; falls back to resource['@id'] as a raw image URL.
+ * service['@id'] or id; falls back to resource['@id'] as a raw image URL.
  *
  * @param {Record<string, unknown>} manifest
  * @returns {PageInfo[]}
@@ -116,9 +131,9 @@ export function extractV2Pages(manifest) {
       const resource = images[0].resource;
       if (!resource) continue;
 
-      const service = resource.service;
-      if (service?.['@id']) {
-        pages.push({ tileSource: service['@id'] + '/info.json' });
+      const infoUrl = serviceInfoUrl(resource.service);
+      if (infoUrl) {
+        pages.push({ tileSource: infoUrl });
         continue;
       }
 

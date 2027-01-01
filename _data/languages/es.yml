@@ -22,6 +22,11 @@ buttons:
   close: "Cerrar"
   identify_coordinates: "Identificar coordenadas"
   go_deeper: "Profundizar"
+  next_story: "Siguiente historia"
+  read_next: "Leer esta historia"
+  next_needs_key: "Necesitas la clave para abrirla."
+  next_private: "Privada"
+  go_to_next: "Ir a esta historia"
 
 # Marcador de posición genérico de carga (miniaturas de objetos y otro contenido asíncrono)
 loading: "Cargando…"

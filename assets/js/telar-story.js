@@ -1,4 +1,4 @@
-/* GENERATED FILE - do not edit. Bundled from assets/js/telar-story/ by esbuild. Rebuild: npm run build:js (see assets/js/README.md). @version v1.8.3 */
+/* GENERATED FILE - do not edit. Bundled from assets/js/telar-story/ by esbuild. Rebuild: npm run build:js (see assets/js/README.md). @version v1.8.4 */
 (() => {
   // assets/js/telar-story/state.js
   var BUTTON_NAV_COOLDOWN = 400;
@@ -27,6 +27,11 @@
     steps: [],
     /** Index of the current desktop step (-1 = none). */
     currentIndex: -1,
+    /**
+     * Whether the next-story card is shown, one position after the last step.
+     * currentIndex stays on the last step meanwhile. Written by next-card.js.
+     */
+    nextCardShown: false,
     // ── Scroll engine ─────────────────────────────────────────────────────────
     /** Continuous float position (e.g. 2.3 = step 2, 30% progress). */
     scrollPosition: 0,
@@ -1899,6 +1904,11 @@
         loop,
         sceneIndex: this.sceneIndex,
         sourceUrl,
+        // A provider can take longer to load than the reader takes to move on
+        // to the next-story card, and starts the video when it arrives.
+        onPlay: () => {
+          if (state.nextCardShown) deactivateVideoCard(el);
+        },
         onEnded: () => {
           applyClipEndDim(el);
         },
@@ -2502,6 +2512,12 @@
     if (v2Pages.length > 0) return v2Pages;
     return [];
   }
+  function serviceInfoUrl(service) {
+    const entry = Array.isArray(service) ? service[0] : service;
+    const address = entry?.id || entry?.["@id"];
+    if (!address || typeof address !== "string") return null;
+    return address.replace(/\/+$/, "").replace(/\/info\.json$/, "").replace(/\/+$/, "") + "/info.json";
+  }
   function extractV3Pages(manifest) {
     const pages = [];
     try {
@@ -2514,15 +2530,15 @@
         if (!annos?.[0]) continue;
         const body = annos[0].body;
         if (!body) continue;
-        const service = body.service;
-        if (service?.[0]?.id) {
-          pages.push({ tileSource: service[0].id + "/info.json" });
+        const infoUrl = serviceInfoUrl(body.service);
+        if (infoUrl) {
+          pages.push({ tileSource: infoUrl });
           continue;
         }
         if (body.id && typeof body.id === "string" && body.type === "Image") {
-          const infoUrl = deriveInfoJsonFromImageUrl(body.id);
-          if (infoUrl) {
-            pages.push({ tileSource: infoUrl });
+          const infoUrl2 = deriveInfoJsonFromImageUrl(body.id);
+          if (infoUrl2) {
+            pages.push({ tileSource: infoUrl2 });
             continue;
           }
           pages.push({ tileSource: { type: "image", url: body.id } });
@@ -2544,9 +2560,9 @@
         if (!images?.[0]) continue;
         const resource = images[0].resource;
         if (!resource) continue;
-        const service = resource.service;
-        if (service?.["@id"]) {
-          pages.push({ tileSource: service["@id"] + "/info.json" });
+        const infoUrl = serviceInfoUrl(resource.service);
+        if (infoUrl) {
+          pages.push({ tileSource: infoUrl });
           continue;
         }
         if (resource["@id"] && typeof resource["@id"] === "string") {
@@ -3226,923 +3242,6 @@
       });
     }
   };
-
-  // assets/js/telar-story/card-pool.js
-  function computeZIndexPlan(steps) {
-    let scene = -1;
-    let scenePos = 0;
-    let currentObjectId = null;
-    let titleCounter = 0;
-    const plateZ = {};
-    const textCardZ = {};
-    for (let i = 0; i < steps.length; i++) {
-      const objectId = steps[i].object || "";
-      const effectiveId = objectId === "" ? "__title_" + titleCounter++ + "__" : objectId;
-      if (effectiveId !== currentObjectId) {
-        scene++;
-        scenePos = 0;
-        currentObjectId = effectiveId;
-      }
-      if (scene === 97) {
-        console.warn("[Telar] Story has more than 98 unique scenes; z-index ranges are clamped at 9800 and panel/UI chrome layering may overlap.");
-      }
-      const rangeBase = Math.min((scene + 1) * 100, 9800);
-      plateZ[i] = rangeBase;
-      textCardZ[i] = rangeBase + 1 + scenePos;
-      scenePos++;
-    }
-    return { plateZ, textCardZ };
-  }
-  function seededRandom(seed) {
-    const n = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
-    return n - Math.floor(n);
-  }
-  function getCardMessiness(seed, messinessPercent) {
-    if (messinessPercent === 0) return { rot: 0, offX: 0, offY: 0 };
-    const factor = messinessPercent / 100;
-    const maxRot = 1.2 * factor;
-    const maxOffX = 8 * factor;
-    const maxOffY = 4 * factor;
-    const rot = seededRandom(seed * 3 + 1) * maxRot * 2 - maxRot;
-    const offX = seededRandom(seed * 3 + 2) * maxOffX * 2 - maxOffX;
-    const offY = seededRandom(seed * 3 + 3) * maxOffY * 2 - maxOffY;
-    return { rot, offX, offY };
-  }
-  function _cardScenePosition(card) {
-    return parseInt(card.dataset.runPosition, 10) || 0;
-  }
-  function computeCardTop(viewportH, cardH, scenePosition, peekHeightPx) {
-    const centred = (viewportH - cardH) / 2;
-    return centred + scenePosition * peekHeightPx;
-  }
-  function _buildAriaLabel(objectId, stepAlt, PlateClass) {
-    if (stepAlt) return stepAlt;
-    const obj = state.objectsIndex[objectId] || {};
-    if (obj.alt_text) return obj.alt_text;
-    if (obj.title) return obj.title;
-    if (objectId) return objectId;
-    return PlateClass.ariaFallback;
-  }
-  var _stepsData = [];
-  var _config = { peekHeight: 1, messiness: 20, preloadSteps: 5 };
-  var _zPlan = { viewerPlateZ: {}, textCardZ: {} };
-  var _prefetchedScenes = /* @__PURE__ */ new Set();
-  function _buildSceneMaps(steps) {
-    let scene = -1;
-    let currentObjectId = null;
-    let titleCounter = 0;
-    state.stepToScene = {};
-    state.sceneToObject = {};
-    state.sceneFirstStep = {};
-    for (let i = 0; i < steps.length; i++) {
-      const objectId = steps[i].object || "";
-      const effectiveId = objectId === "" ? "__title_" + titleCounter++ + "__" : objectId;
-      if (effectiveId !== currentObjectId) {
-        scene++;
-        currentObjectId = effectiveId;
-        state.sceneToObject[scene] = objectId;
-        state.sceneFirstStep[scene] = i;
-      }
-      state.stepToScene[i] = scene;
-    }
-    state.totalScenes = scene + 1;
-  }
-  function getSceneIndex(stepIndex) {
-    return state.stepToScene[stepIndex] ?? -1;
-  }
-  function _plateForScene(sceneIndex) {
-    return sceneIndex >= 0 ? state.viewerPlates[sceneIndex] : null;
-  }
-  function _isTitleStep(stepIndex) {
-    if (stepIndex < 0 || stepIndex >= _stepsData.length) return false;
-    return !(_stepsData[stepIndex].object || "");
-  }
-  function _standingPlate(stepIndex) {
-    for (let i = Math.min(stepIndex, _stepsData.length - 1); i >= 0; i--) {
-      const plate = _plateForScene(getSceneIndex(i));
-      if (plate) return plate;
-    }
-    return null;
-  }
-  function buildTransform(messiness, baseTranslate) {
-    return `${baseTranslate} rotate(${messiness.rot}deg) translate(${messiness.offX}px, ${messiness.offY}px)`;
-  }
-  function _liftBase(progress) {
-    return progress ? `translateY(${-progress * 100}vh)` : "translateY(0)";
-  }
-  function _liftProgress() {
-    const p = state.scrollProgress;
-    return Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 0;
-  }
-  function _coveredCardLifts(stepIndex) {
-    const over = stepIndex + 1;
-    if (stepIndex < 0 || over >= _stepsData.length) return false;
-    if (getSceneIndex(stepIndex) === getSceneIndex(over)) return true;
-    return _isTitleStep(over) && !!_plateForScene(getSceneIndex(stepIndex));
-  }
-  function placeCard(el, base) {
-    const transform = buildTransform(_readCardMessiness(el), base);
-    if (el.style.transform !== transform) el.style.transform = transform;
-  }
-  function cardBaseFor(cardIndex, stepIndex, progress = 0) {
-    if (cardIndex > stepIndex + 1) return "translateY(100vh)";
-    if (cardIndex === stepIndex + 1) return `translateY(${(1 - progress) * 100}vh)`;
-    if (cardIndex === stepIndex) {
-      return _liftBase(_coveredCardLifts(cardIndex) ? progress : 0);
-    }
-    return _liftBase(_coveredCardLifts(cardIndex) ? 1 : 0);
-  }
-  function _cardStepIndex(el) {
-    const i = parseInt(el.dataset.stepIndex, 10);
-    return Number.isInteger(i) ? i : -1;
-  }
-  function _readCardMessiness(el) {
-    return {
-      rot: parseFloat(el.dataset.messinessRot || 0),
-      offX: parseFloat(el.dataset.messinessOffX || 0),
-      offY: parseFloat(el.dataset.messinessOffY || 0)
-    };
-  }
-  var SIDE_CARD_VIEWPORT_FRACTION = 0.8;
-  function _sizeCardToContent(card, viewportH, scenePos, peekHeight, bandGeo = null) {
-    card.style.height = "";
-    if (bandGeo) card.style.maxHeight = `${bandGeo.ceiling}px`;
-    else card.style.removeProperty("max-height");
-    const cardH = card.offsetHeight;
-    const topPx = bandGeo ? sideCardTop({ H: viewportH, cardH, scenePos, peek: peekHeight, band: bandGeo.band, pad: bandGeo.pad }) : computeCardTop(viewportH, cardH, scenePos, peekHeight);
-    card.style.setProperty("top", `${topPx}px`, "important");
-  }
-  function _recomputeCardGeometry(viewportW, viewportH, changed = null) {
-    timeGeometryPass(() => _geometryPass(viewportW, viewportH, changed));
-  }
-  function _geometryPass(viewportW, viewportH, changed) {
-    const peekHeight = _config.peekHeight;
-    const phoneHeightSideCard = isPhoneHeightSideCard();
-    const horizontal = getLayoutMode() !== "vertical";
-    publishSideCardWidth(viewportW, viewportH, horizontal);
-    const cards = document.querySelectorAll(".text-card");
-    const side = horizontal ? fitSideCards(changed || cards, {
-      W: viewportW,
-      H: viewportH,
-      peek: peekHeight,
-      fraction: SIDE_CARD_VIEWPORT_FRACTION,
-      activeIndex: state.currentIndex
-    }) : null;
-    const phoneBand = _phoneBandFor(phoneHeightSideCard, viewportW, viewportH);
-    if (!horizontal) {
-      for (const card of cards) {
-        _fitCardByLayout(card, viewportH, peekHeight, phoneHeightSideCard, phoneBand);
-      }
-    }
-    _arrangeMediaScenes(cards, viewportW, viewportH, horizontal, side);
-  }
-  function _phoneBandFor(eligible, viewportW, viewportH) {
-    return eligible && getLayoutMode() === "vertical" && viewportW > viewportH ? sideCardBand({ W: viewportW, H: viewportH, fraction: SIDE_CARD_VIEWPORT_FRACTION }) : null;
-  }
-  function _fitCardByLayout(card, viewportH, peekHeight, phoneHeightSideCard, phoneBand) {
-    const scenePos = parseInt(card.dataset.runPosition, 10) || 0;
-    if (phoneHeightSideCard) {
-      _sizeCardToContent(card, viewportH, scenePos, peekHeight, phoneBand);
-    } else {
-      card.style.removeProperty("top");
-      card.style.removeProperty("max-height");
-      card.style.height = `${viewportH * SIDE_CARD_VIEWPORT_FRACTION}px`;
-    }
-  }
-  function _arrangeMediaScenes(cards, viewportW, viewportH, contentSized, side) {
-    const cardsByScene = {};
-    for (const card of cards) {
-      const scene = getSceneIndex(parseInt(card.dataset.stepIndex, 10));
-      (cardsByScene[scene] ||= []).push(card);
-    }
-    const besideTop = side?.topOf;
-    const topBand = measureTopBand(viewportW, viewportH);
-    for (const [scene, plate] of Object.entries(state.viewerPlates)) {
-      if (!(plate instanceof MediaPlate)) continue;
-      arrangeMediaScene(plate.container, cardsByScene[scene] || [], {
-        W: viewportW,
-        H: viewportH,
-        eligible: contentSized,
-        besideTop,
-        topBand
-      });
-      plate.resize();
-    }
-  }
-  function _detectStepCardType(objectId, step, audioObjects) {
-    const objectData = state.objectsIndex[objectId] || {};
-    const audioExt = audioObjects[objectId];
-    return detectCardType({
-      objectId,
-      cardType: step.cardType,
-      source_url: objectData.source_url || objectData.iiif_manifest || "",
-      file_path: audioExt ? `objects/${objectId}.${audioExt}` : ""
-    });
-  }
-  var _PLATE_TYPES = {
-    "youtube": VideoPlate,
-    "vimeo": VideoPlate,
-    "google-drive": VideoPlate,
-    "audio": AudioPlate
-  };
-  function _plateClassFor(cardType) {
-    return _PLATE_TYPES[cardType] || IiifPlate;
-  }
-  function _markMediaPlate(plate, cardType, firstStep) {
-    if (!_PLATE_TYPES[cardType]) return;
-    if (firstStep.clip_start) plate.dataset.clipStart = firstStep.clip_start;
-    if (firstStep.clip_end) plate.dataset.clipEnd = firstStep.clip_end;
-    if (firstStep.loop) plate.dataset.loop = firstStep.loop;
-  }
-  function _createViewerPlates(steps, cardStack, audioObjects) {
-    for (let sceneIdx = 0; sceneIdx < state.totalScenes; sceneIdx++) {
-      const firstStepIdx = state.sceneFirstStep[sceneIdx];
-      const objectId = state.sceneToObject[sceneIdx];
-      if (!objectId) continue;
-      const firstStep = steps[firstStepIdx];
-      const sceneCardType = _detectStepCardType(objectId, firstStep, audioObjects);
-      const plate = document.createElement("div");
-      plate.className = "viewer-plate";
-      plate.dataset.object = objectId;
-      plate.dataset.scene = String(sceneIdx);
-      plate.dataset.cardType = sceneCardType;
-      plate.style.zIndex = _zPlan.plateZ[firstStepIdx];
-      plate.setAttribute("role", "img");
-      plate.setAttribute(
-        "aria-label",
-        _buildAriaLabel(objectId, firstStep.alt_text, _plateClassFor(sceneCardType))
-      );
-      plate.style.transform = "translateY(100%)";
-      _markMediaPlate(plate, sceneCardType, firstStep);
-      cardStack.appendChild(plate);
-      if (_PLATE_TYPES[sceneCardType]) {
-        plate.addEventListener("telar:media-aspect", () => {
-          _recomputeCardGeometry(window.innerWidth, window.innerHeight);
-        });
-      }
-      const PlateClass = _plateClassFor(sceneCardType);
-      state.viewerPlates[sceneIdx] = new PlateClass(
-        plate,
-        objectId,
-        sceneIdx,
-        _zPlan.plateZ[firstStepIdx],
-        firstStep
-      );
-    }
-  }
-  function _createTextCards(steps, cardStack, audioObjects, messinessPercent) {
-    const nextScenePosition = {};
-    for (let stepIdx = 0; stepIdx < steps.length; stepIdx++) {
-      const step = steps[stepIdx];
-      const objectId = step.object || "";
-      if (!objectId) {
-        const zIndex2 = _zPlan.textCardZ[stepIdx];
-        const titleCard = document.createElement("div");
-        titleCard.className = "title-card";
-        titleCard.dataset.stepIndex = String(stepIdx);
-        titleCard.dataset.cardType = "title";
-        titleCard.style.zIndex = zIndex2;
-        titleCard.style.transform = "translateY(100vh)";
-        titleCard.innerHTML = _buildTitleCardContent(step);
-        cardStack.appendChild(titleCard);
-        state.titleCards[stepIdx] = titleCard;
-        continue;
-      }
-      const objectIndex = getSceneIndex(stepIdx);
-      if (!Object.hasOwn(nextScenePosition, objectIndex)) {
-        nextScenePosition[objectIndex] = 0;
-      }
-      const scenePos = nextScenePosition[objectIndex];
-      nextScenePosition[objectIndex]++;
-      const zIndex = _zPlan.textCardZ[stepIdx];
-      const messiness = getCardMessiness(stepIdx, messinessPercent);
-      const card = document.createElement("div");
-      card.className = "text-card";
-      card.dataset.stepIndex = stepIdx;
-      card.dataset.object = objectId;
-      card.dataset.runPosition = scenePos;
-      card.style.zIndex = zIndex;
-      card.style.transform = buildTransform(messiness, "translateY(100vh)");
-      card.dataset.messinessRot = messiness.rot;
-      card.dataset.messinessOffX = messiness.offX;
-      card.dataset.messinessOffY = messiness.offY;
-      const hiddenStep = document.querySelector(`.step-data .story-step[data-step="${step.step}"]`);
-      if (hiddenStep) {
-        const content = hiddenStep.querySelector(".step-content");
-        if (content) {
-          card.appendChild(content.cloneNode(true));
-        } else {
-          card.innerHTML = buildTextCardContent(step);
-        }
-      } else {
-        card.innerHTML = buildTextCardContent(step);
-      }
-      cardStack.appendChild(card);
-      state.textCards[stepIdx] = card;
-    }
-  }
-  function _resolveCardConfig(config) {
-    return {
-      peekHeight: config?.peekHeight ?? 1,
-      messiness: config?.messiness ?? 20,
-      preloadSteps: state.config.preloadSteps || 5
-    };
-  }
-  function _preloadFirstScenePlate(steps) {
-    if (steps.length === 0) return;
-    const firstStep = steps[0];
-    const firstObjectId = firstStep.object || "";
-    const plate = state.viewerPlates[0];
-    if (!firstObjectId || !plate) return;
-    plate.load(firstStep);
-    _evictBeyondPoolCap(0);
-  }
-  var _stopGeometryWatch = null;
-  function _teardownGeometryWatch() {
-    _stopGeometryWatch?.();
-    _stopGeometryWatch = null;
-  }
-  function initCardPool(storyData, config) {
-    const cardStack = document.querySelector(".card-stack");
-    if (!cardStack) return;
-    _teardownGeometryWatch();
-    const steps = (storyData?.steps || []).filter((s) => !s._metadata);
-    _stepsData = steps;
-    state.stepsData = steps;
-    _config = _resolveCardConfig(config);
-    _zPlan = computeZIndexPlan(steps);
-    _buildSceneMaps(steps);
-    state.titleCards = {};
-    state.activeTitleCardIndex = null;
-    const audioObjects = window.audioObjects || {};
-    _createViewerPlates(steps, cardStack, audioObjects);
-    _createTextCards(steps, cardStack, audioObjects, _config.messiness);
-    _preloadFirstScenePlate(steps);
-    const stopResize = onViewportResize(({ viewport }) => {
-      _recomputeCardGeometry(viewport.w, viewport.h);
-      const activeCard = document.querySelector(".text-card.is-active");
-      state.cardOverlayRect = activeCard ? activeCard.getBoundingClientRect() : null;
-      reSnapActiveViewer();
-    });
-    const stopLayout = onLayoutChange(({ viewport }) => {
-      _recomputeCardGeometry(viewport.w, viewport.h);
-    });
-    _recomputeCardGeometry(window.innerWidth, window.innerHeight);
-    const stopWatch = watchCardContent(Object.values(state.textCards), (changed) => {
-      _recomputeCardGeometry(window.innerWidth, window.innerHeight, changed);
-    });
-    _stopGeometryWatch = () => {
-      stopResize();
-      stopLayout();
-      stopWatch();
-    };
-    setMoveSeconds(moveSeconds(0), cardStack);
-  }
-  function buildTextCardContent(step) {
-    const question = escapeHtml(step.question || "");
-    const answer = step.answer || "";
-    const hasLayer1 = step.layer1_button && step.layer1_button.trim();
-    const hasLayer2 = step.layer2_button && step.layer2_button.trim();
-    let layerButtons = "";
-    if (hasLayer1) {
-      layerButtons += `<button class="panel-trigger" data-panel="layer1" data-step="${step.step}">${escapeHtml(step.layer1_button)}</button>`;
-    }
-    if (hasLayer2) {
-      layerButtons += `<button class="panel-trigger" data-panel="layer2" data-step="${step.step}">${escapeHtml(step.layer2_button)}</button>`;
-    }
-    return `
-    <div class="step-question">${question}</div>
-    <div class="step-answer${step.answer_long ? " step-answer--long" : ""}">${answer}</div>
-    ${layerButtons ? `<div class="step-actions">${layerButtons}</div>` : ""}
-  `;
-  }
-  function _buildTitleCardContent(step) {
-    const heading = escapeHtml(step.question || "");
-    const body = step.answer || "";
-    return `
-    <div class="title-card-inner">
-      <h2 class="title-card-heading">${heading}</h2>
-      ${body ? '<div class="title-card-body">' + body + "</div>" : ""}
-    </div>
-  `;
-  }
-  function _retargetPlateForStep(plate, objectId, step, stepIndex) {
-    plate?.goToStep(step);
-  }
-  function _deactivateTitleCard(titleCard, direction) {
-    titleCard.classList.remove("is-active");
-    if (direction === "backward") {
-      titleCard.style.transform = "translateY(100vh)";
-      titleCard.classList.remove("is-stacked");
-    } else {
-      titleCard.classList.add("is-stacked");
-    }
-  }
-  function _clearActiveTitleCard(direction) {
-    if (state.activeTitleCardIndex == null) return;
-    const prevTitle = state.titleCards[state.activeTitleCardIndex];
-    if (prevTitle) _deactivateTitleCard(prevTitle, direction);
-    state.activeTitleCardIndex = null;
-  }
-  function releaseTitleCardsForIntro() {
-    _clearActiveTitleCard("backward");
-    const first = state.titleCards[0];
-    if (first) _deactivateTitleCard(first, "backward");
-  }
-  function _snapTransform(el, transform) {
-    el.style.transition = "none";
-    el.style.transform = transform;
-    void el.offsetHeight;
-    el.style.transition = "";
-  }
-  function reconcileStackForJump(targetIndex) {
-    const moved = [];
-    for (let i = 0; i < _stepsData.length; i++) {
-      if (i === targetIndex) continue;
-      const el = state.textCards[i] || state.titleCards[i];
-      if (!el) continue;
-      const below = i < targetIndex;
-      el.classList.remove("is-active");
-      el.classList.toggle("is-stacked", below);
-      el.style.transition = "none";
-      el.style.transform = buildTransform(
-        _readCardMessiness(el),
-        cardBaseFor(i, targetIndex)
-      );
-      moved.push(el);
-    }
-    if (moved.length) {
-      void moved[0].offsetHeight;
-      for (const el of moved) el.style.transition = "";
-    }
-    if (state.activeTitleCardIndex !== targetIndex) state.activeTitleCardIndex = null;
-  }
-  function reconcilePlatesForJump(targetIndex) {
-    const targetScene = state.stepToScene[targetIndex];
-    const moved = [];
-    for (const [sceneIndex, plate] of Object.entries(state.viewerPlates)) {
-      if (!plate || Number(sceneIndex) === targetScene) continue;
-      const el = plate.container;
-      el.style.transition = "none";
-      el.style.transform = "translateY(100%)";
-      plate.deactivate();
-      moved.push(el);
-    }
-    if (moved.length) {
-      void moved[0].offsetHeight;
-      for (const el of moved) el.style.transition = "";
-    }
-  }
-  function _restoreBackwardTarget(cardEl) {
-    if (cardEl.classList.contains("is-stacked") || cardEl.classList.contains("is-active")) return;
-    const idx = _cardStepIndex(cardEl);
-    _snapTransform(cardEl, buildTransform(
-      _readCardMessiness(cardEl),
-      cardBaseFor(idx, idx + 1)
-    ));
-  }
-  function _activateForward(index2, direction, card, step, objectId, prevObjectId, needsNewViewer) {
-    if (needsNewViewer) {
-      _activateNewViewerPlate(objectId, index2, prevObjectId, step, direction);
-      state.currentObjectScene = { objectId, scenePosition: _cardScenePosition(card) };
-      _deactivatePreviousTextCard(index2, direction);
-      _clearActiveTitleCard(direction);
-      _activateTextCard(card);
-      updateObjectCredits(objectId);
-    } else {
-      state.currentObjectScene.scenePosition = _cardScenePosition(card);
-      _deactivatePreviousTextCard(index2, direction);
-      _activateTextCard(card);
-      const plate = _plateForScene(getSceneIndex(index2));
-      if (plate && !plate.container.classList.contains("is-active")) {
-        plate.container.style.transform = "translateY(0)";
-        plate.container.classList.add("is-active");
-      }
-      _retargetPlateForStep(plate, objectId, step, index2);
-    }
-  }
-  function _swapPlatesBackward(currentPlate, prevPlate, index2) {
-    currentPlate?.sendBack();
-    if (prevPlate) {
-      const el = prevPlate.container;
-      el.style.zIndex = _zPlan.plateZ[index2];
-      el.style.transition = "none";
-      el.style.transform = "translateY(0)";
-      void el.offsetHeight;
-      el.style.transition = "";
-      el.classList.add("is-active");
-      if (prevPlate instanceof MediaPlate) prevPlate.center();
-    }
-  }
-  function _activateBackward(index2, direction, card, step, objectId, prevObjectId, needsNewViewer) {
-    _restoreBackwardTarget(card);
-    if (needsNewViewer) {
-      const currentSceneIndex = getSceneIndex(index2 + 1);
-      const currentPlate = currentSceneIndex >= 0 ? state.viewerPlates[currentSceneIndex] : null;
-      const prevPlate = state.viewerPlates[getSceneIndex(index2)];
-      _swapPlatesBackward(currentPlate, prevPlate, index2);
-      state.currentObjectScene = { objectId, scenePosition: _cardScenePosition(card) };
-      _deactivatePreviousTextCard(index2, direction);
-      _clearActiveTitleCard(direction);
-      _activateTextCard(card);
-      updateObjectCredits(objectId);
-    } else {
-      state.currentObjectScene.scenePosition = _cardScenePosition(card);
-      _deactivatePreviousTextCard(index2, direction);
-      _activateTextCard(card);
-      _retargetPlateForStep(_plateForScene(getSceneIndex(index2)), objectId, step, index2);
-    }
-  }
-  function _needsNewViewer(step, prevStep, objectId, prevObjectId) {
-    const currentMode = isFullObjectMode(step);
-    const prevMode = prevStep ? isFullObjectMode(prevStep) : null;
-    const isModeChange = prevMode !== null && currentMode !== prevMode;
-    const isObjectChange = objectId !== prevObjectId;
-    return isObjectChange || isModeChange;
-  }
-  function _refreshPlateAriaLabel(index2, objectId) {
-    const plate = state.viewerPlates[state.stepToScene[index2]];
-    if (!plate) return;
-    const stepAlt = (_stepsData[index2] || {}).alt_text || "";
-    plate.container.setAttribute(
-      "aria-label",
-      _buildAriaLabel(objectId, stepAlt, plate.constructor)
-    );
-  }
-  function activateCard(index2, direction) {
-    if (state.titleCards[index2]) {
-      _activateTitleCardStep(index2, direction);
-      return;
-    }
-    const card = state.textCards[index2];
-    if (!card) return;
-    const step = _stepsData[index2] || {};
-    const prevStep = index2 > 0 ? _stepsData[index2 - 1] : null;
-    const objectId = card.dataset.object;
-    const prevObjectId = state.currentObjectScene.objectId;
-    const needsNewViewer = _needsNewViewer(step, prevStep, objectId, prevObjectId);
-    const args = [
-      index2,
-      direction,
-      card,
-      step,
-      objectId,
-      prevObjectId,
-      needsNewViewer
-    ];
-    if (direction === "forward") {
-      _activateForward(...args);
-    } else {
-      _activateBackward(...args);
-    }
-    _refreshPlateAriaLabel(index2, objectId);
-    preloadAhead(index2, _config.preloadSteps, 2);
-  }
-  function _settlePlates(stepIndex, progress) {
-    const place = (plate, y) => {
-      if (!plate) return;
-      const el = plate.container;
-      const transform = `translateY(${y}%)`;
-      if (el.style.transform !== transform) el.style.transform = transform;
-    };
-    const here = getSceneIndex(stepIndex);
-    const next = getSceneIndex(stepIndex + 1);
-    const after = getSceneIndex(stepIndex + 2);
-    const standing = _standingPlate(stepIndex);
-    if (_isTitleStep(stepIndex)) place(standing, -100);
-    else if (_isTitleStep(stepIndex + 1)) place(standing, -progress * 100);
-    else place(standing, 0);
-    if (next !== here && !_isTitleStep(stepIndex + 1)) {
-      place(_plateForScene(next), (1 - progress) * 100);
-    }
-    if (after !== next && !_isTitleStep(stepIndex + 2)) {
-      place(_plateForScene(after), 100);
-    }
-  }
-  function setCardProgress(stepIndex, progress) {
-    const cardStack = document.querySelector(".card-stack");
-    const scrubbing = !!cardStack && cardStack.classList.contains("is-scrubbing");
-    if (!scrubbing && progress >= 1e-3) return;
-    settleCards(stepIndex + 1 + progress);
-  }
-  function settleCards(position) {
-    const contentPos = position - 1;
-    const stepIndex = Math.floor(contentPos);
-    const progress = contentPos - stepIndex;
-    for (let i = 0; i <= stepIndex + 2; i++) {
-      const el = state.textCards[i] || state.titleCards[i];
-      if (!el) continue;
-      placeCard(el, cardBaseFor(i, stepIndex, progress));
-    }
-    _settlePlates(stepIndex, progress);
-  }
-  function _wireViewerForPlate(newPlate, sceneIndex, step) {
-    newPlate.center(step);
-    _evictBeyondPoolCap(sceneIndex);
-  }
-  function _slideInNewPlate(newPlate, prevPlate, sceneIndex, direction) {
-    const el = newPlate.container;
-    if (direction === "forward") {
-      if (sceneIndex === 0) {
-        const currentTransform = el.style.transform;
-        if (!currentTransform || currentTransform === "translateY(100%)") {
-          el.style.transform = "translateY(100%)";
-          void el.offsetHeight;
-        }
-      } else {
-        el.style.transform = "translateY(100%)";
-        void el.offsetHeight;
-      }
-      el.style.transform = "translateY(0)";
-    } else {
-      el.style.transform = "translateY(0)";
-      if (prevPlate) {
-        prevPlate.container.style.transform = "translateY(100%)";
-      }
-    }
-  }
-  function _deactivateDepartingPlate(plate) {
-    plate.deactivate();
-  }
-  function _activateNewViewerPlate(objectId, stepIndex, prevObjectId, step, direction) {
-    const sceneIndex = getSceneIndex(stepIndex);
-    const prevSceneIndex = stepIndex > 0 ? getSceneIndex(stepIndex - 1) : -1;
-    const prevPlate = _plateForScene(prevSceneIndex);
-    const newPlate = _plateForScene(sceneIndex);
-    if (!newPlate) return;
-    newPlate.container.style.zIndex = _zPlan.plateZ[stepIndex];
-    const samePlate = prevPlate && prevPlate === newPlate;
-    if (samePlate) {
-      newPlate.container.style.transform = "translateY(0)";
-    } else {
-      _slideInNewPlate(newPlate, prevPlate, sceneIndex, direction);
-    }
-    newPlate.container.classList.add("is-active");
-    if (prevPlate && !samePlate) _deactivateDepartingPlate(prevPlate);
-    _wireViewerForPlate(newPlate, sceneIndex, step);
-  }
-  function _evictBeyondPoolCap(currentScene) {
-    const loaded = () => Object.values(state.viewerPlates).filter((p) => p instanceof IiifPlate && p.osdWrapper);
-    let live = loaded();
-    while (live.length > state.config.maxViewerCards) {
-      let farthest = live[0];
-      let maxDist = -1;
-      for (const plate of live) {
-        const dist = Math.abs(plate.sceneIndex - currentScene);
-        if (dist > maxDist) {
-          maxDist = dist;
-          farthest = plate;
-        }
-      }
-      farthest.unload();
-      live = loaded();
-    }
-  }
-  function _deactivatePreviousTextCard(newIndex, direction) {
-    const el = document.querySelector(".text-card.is-active");
-    if (!el || Number(el.dataset.stepIndex) === newIndex) return;
-    el.classList.remove("is-active");
-    el.classList.toggle("is-stacked", direction !== "backward");
-    placeCard(el, cardBaseFor(Number(el.dataset.stepIndex), newIndex));
-  }
-  function _writeCardOverlayRect(cardEl) {
-    const hadRect = state.cardOverlayRect != null;
-    state.cardOverlayRect = cardEl.getBoundingClientRect();
-    if (!hadRect) reSnapActiveViewer();
-  }
-  function _activateTextCard(cardEl) {
-    const messiness = _readCardMessiness(cardEl);
-    if (cardEl.scrollTop !== 0) cardEl.scrollTop = 0;
-    cardEl.classList.remove("is-stacked");
-    cardEl.classList.add("is-active");
-    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const isScrubbing = document.querySelector(".card-stack")?.classList.contains("is-scrubbing");
-    const idx = _cardStepIndex(cardEl);
-    cardEl.style.transform = buildTransform(
-      messiness,
-      cardBaseFor(idx, idx, isScrubbing ? _liftProgress() : 0)
-    );
-    if (prefersReduced || isScrubbing) {
-      _writeCardOverlayRect(cardEl);
-      return;
-    }
-    if (cardEl._transitionEndHandler) {
-      cardEl.removeEventListener("transitionend", cardEl._transitionEndHandler);
-    }
-    const onTransitionEnd = (ev) => {
-      if (ev.target !== cardEl || ev.propertyName !== "transform") return;
-      cardEl.removeEventListener("transitionend", onTransitionEnd);
-      cardEl._transitionEndHandler = null;
-      if (cardEl.classList.contains("is-active")) _writeCardOverlayRect(cardEl);
-    };
-    cardEl._transitionEndHandler = onTransitionEnd;
-    cardEl.addEventListener("transitionend", onTransitionEnd);
-  }
-  function _stackPreviousTitleCard(index2, direction) {
-    if (state.activeTitleCardIndex == null || state.activeTitleCardIndex === index2) return;
-    const prevTitle = state.titleCards[state.activeTitleCardIndex];
-    if (prevTitle) _deactivateTitleCard(prevTitle, direction);
-  }
-  function _hideDepartingPlateForTitle(index2, direction) {
-    const departingStepIndex = direction === "backward" ? index2 + 1 : index2 - 1;
-    const departingSceneIndex = departingStepIndex >= 0 ? getSceneIndex(departingStepIndex) : -1;
-    const departingPlate = _plateForScene(departingSceneIndex);
-    if (!departingPlate) return;
-    if (direction === "backward") {
-      const el = departingPlate.container;
-      el.style.transition = "none";
-      el.style.transform = "translateY(100%)";
-      void el.offsetHeight;
-      el.style.transition = "";
-    }
-    _deactivateDepartingPlate(departingPlate);
-  }
-  function _activateTitleCardStep(index2, direction) {
-    const titleCard = state.titleCards[index2];
-    if (!titleCard) return;
-    if (direction === "backward") _restoreBackwardTarget(titleCard);
-    _stackPreviousTitleCard(index2, direction);
-    _deactivatePreviousTextCard(index2, direction);
-    _hideDepartingPlateForTitle(index2, direction);
-    titleCard.classList.remove("is-stacked");
-    titleCard.classList.add("is-active");
-    titleCard.style.transform = "translateY(0)";
-    state.activeTitleCardIndex = index2;
-    state.currentObjectScene = { objectId: "", scenePosition: 0 };
-    state.cardOverlayRect = null;
-    updateObjectCredits("");
-    preloadAhead(index2, _config.preloadSteps, 2);
-  }
-  function _warmScene(targetScene) {
-    const plate = state.viewerPlates[targetScene];
-    if (!plate) return;
-    const firstStepIdx = state.sceneFirstStep[targetScene];
-    const step = _stepsData[firstStepIdx];
-    const objectId = step.object || "";
-    if (!objectId) return;
-    plate.load(step);
-    _evictBeyondPoolCap(targetScene);
-    if (plate instanceof IiifPlate) _prefetchTilesForScene(targetScene);
-  }
-  function preloadAhead(currentIndex, ahead, behind) {
-    const currentScene = getSceneIndex(currentIndex);
-    if (currentScene < 0) return;
-    for (let offset = 1; offset <= ahead; offset++) {
-      const targetScene = currentScene + offset;
-      if (targetScene >= state.totalScenes) break;
-      _warmScene(targetScene);
-    }
-    for (let offset = ahead + 1; offset <= ahead + 2; offset++) {
-      const tileScene = currentScene + offset;
-      if (tileScene >= state.totalScenes) break;
-      _prefetchTilesForScene(tileScene);
-    }
-    for (let offset = 1; offset <= behind; offset++) {
-      const targetScene = currentScene - offset;
-      if (targetScene < 0) break;
-      _warmScene(targetScene);
-    }
-  }
-  function _prefetchTilesForScene(sceneIndex) {
-    if (_prefetchedScenes.has(sceneIndex)) return;
-    _prefetchedScenes.add(sceneIndex);
-    const objectId = state.sceneToObject[sceneIndex];
-    if (!objectId) return;
-    const objData = state.objectsIndex[objectId];
-    if (objData?.iiif_manifest || objData?.source_url) return;
-    const basePath = getBasePath();
-    const baseUrl = `${window.location.origin}${basePath}/iiif/objects/${objectId}`;
-    const infoUrl = `${baseUrl}/info.json`;
-    fetch(infoUrl).then((r) => r.json()).then((info) => {
-      const firstStepIdx = state.sceneFirstStep[sceneIndex];
-      const step = _stepsData[firstStepIdx];
-      if (!step) return;
-      const x = parseFloat(step.x);
-      const y = parseFloat(step.y);
-      const zoom = parseFloat(step.zoom);
-      if (isNaN(x) || isNaN(y) || isNaN(zoom)) return;
-      const urls = _computeTileUrls(baseUrl, info, x, y, zoom, _plateViewerSize(sceneIndex));
-      for (const url of urls) {
-        const link = document.createElement("link");
-        link.rel = "prefetch";
-        link.as = "image";
-        link.href = url;
-        document.head.appendChild(link);
-      }
-    }).catch(() => {
-    });
-  }
-  function _plateViewerSize(sceneIndex) {
-    const el = state.viewerPlates[sceneIndex]?.container;
-    if (el?.clientWidth > 0 && el.clientHeight > 0) {
-      return { width: el.clientWidth, height: el.clientHeight };
-    }
-    return { width: window.innerWidth, height: window.innerHeight };
-  }
-  function _tileSourceShape(info) {
-    return {
-      imageW: info.width,
-      imageH: info.height,
-      tileSize: info.tiles?.[0]?.width || 512,
-      scaleFactors: info.tiles?.[0]?.scaleFactors || [1],
-      version: _imageApiVersion(info)
-    };
-  }
-  function _imageApiVersion(info) {
-    const context = [].concat(info["@context"] || []).join(" ");
-    return context.includes("/image/3/") || info.type === "ImageService3" ? 3 : 2;
-  }
-  function _tileUrl(baseUrl, { imageW, imageH, tileSize, version: version2 }, tile, scaleFactor) {
-    const levelW = Math.ceil(imageW / scaleFactor);
-    const levelH = Math.ceil(imageH / scaleFactor);
-    const oneTile = levelW < tileSize && levelH < tileSize;
-    const region = oneTile || tile.x === 0 && tile.y === 0 && tile.w === imageW && tile.h === imageH ? "full" : `${tile.x},${tile.y},${tile.w},${tile.h}`;
-    const outW = oneTile ? levelW : Math.ceil(tile.w / scaleFactor);
-    const outH = oneTile ? levelH : Math.ceil(tile.h / scaleFactor);
-    let size;
-    if (version2 === 3) {
-      size = outW === imageW && outH === imageH ? "max" : `${outW},${outH}`;
-    } else {
-      size = outW === imageW ? "full" : `${outW},`;
-    }
-    return `${baseUrl}/${region}/${size}/0/default.jpg`;
-  }
-  function _prefetchFraming(imageW, imageH, x, y, zoom, container) {
-    const vpW = window.innerWidth;
-    const vpH = window.innerHeight;
-    const r = state.cardOverlayRect;
-    const cardBox = r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null;
-    const placementMode = _deriveCardPlacement(cardBox, vpW, vpH);
-    const viewer = container || { width: vpW, height: vpH };
-    const target = computeFocalTarget(x, y, zoom, imageW, imageH, cardBox, placementMode);
-    const shown = target && visibleImageRegion(target, zoom, viewer);
-    if (shown) return { region: shown, scale: framePlacement(target, zoom, viewer).s };
-    const centreX = x * imageW;
-    const centreY = y * imageH;
-    const scale = zoom * (vpW / imageW);
-    const halfW = vpW / scale / 2;
-    const halfH = vpH / scale / 2;
-    return {
-      region: {
-        left: Math.max(0, centreX - halfW),
-        top: Math.max(0, centreY - halfH),
-        right: Math.min(imageW, centreX + halfW),
-        bottom: Math.min(imageH, centreY + halfH)
-      },
-      scale
-    };
-  }
-  var OSD_MIN_PIXEL_RATIO = 0.5;
-  function _drawnScaleFactor(scaleFactors, scale) {
-    const maxLevel = Math.round(Math.log(Math.max(...scaleFactors, 1)) * Math.LOG2E);
-    const density = Math.max(window.devicePixelRatio || 1, 1);
-    const ratioAtLevel0 = density * scale * Math.pow(2, maxLevel);
-    const level = Math.min(
-      Math.abs(maxLevel),
-      Math.abs(Math.floor(Math.log(ratioAtLevel0 / OSD_MIN_PIXEL_RATIO) / Math.log(2)))
-    );
-    return Math.pow(2, maxLevel - level);
-  }
-  function _cellRange(region, effectiveTile, imageW, imageH) {
-    const columns = Math.ceil(imageW / effectiveTile);
-    const rows = Math.ceil(imageH / effectiveTile);
-    return {
-      x0: Math.min(Math.floor(region.left / effectiveTile), columns - 1),
-      x1: Math.min(Math.floor(region.right / effectiveTile), columns - 1) + 1,
-      y0: Math.min(Math.floor(region.top / effectiveTile), rows - 1),
-      y1: Math.min(Math.floor(region.bottom / effectiveTile), rows - 1) + 1
-    };
-  }
-  function _cellBound(tileSize, viewer) {
-    const density = Math.max(window.devicePixelRatio || 1, 1);
-    const smallestTile = tileSize * OSD_MIN_PIXEL_RATIO / density;
-    return (Math.ceil(viewer.width / smallestTile) + 1) * (Math.ceil(viewer.height / smallestTile) + 1);
-  }
-  function _tileUrlsForRegion(baseUrl, region, shape, scaleFactor, limit) {
-    const { imageW, imageH, tileSize } = shape;
-    const effectiveTile = tileSize * scaleFactor;
-    const { x0, x1, y0, y1 } = _cellRange(region, effectiveTile, imageW, imageH);
-    const urls = [];
-    for (let tx = x0; tx < x1; tx++) {
-      for (let ty = y0; ty < y1; ty++) {
-        const rx = tx * effectiveTile;
-        const ry = ty * effectiveTile;
-        const rw = Math.min(effectiveTile, imageW - rx);
-        const rh = Math.min(effectiveTile, imageH - ry);
-        if (rw <= 0 || rh <= 0) continue;
-        urls.push(_tileUrl(baseUrl, shape, { x: rx, y: ry, w: rw, h: rh }, scaleFactor));
-        if (urls.length >= limit) return urls;
-      }
-    }
-    return urls;
-  }
-  function _computeTileUrls(baseUrl, info, x, y, zoom, container) {
-    const shape = _tileSourceShape(info);
-    const viewer = container || { width: window.innerWidth, height: window.innerHeight };
-    const { region, scale } = _prefetchFraming(shape.imageW, shape.imageH, x, y, zoom, viewer);
-    const scaleFactor = _drawnScaleFactor(shape.scaleFactors, scale);
-    return _tileUrlsForRegion(baseUrl, region, shape, scaleFactor, _cellBound(shape.tileSize, viewer));
-  }
 
   // assets/js/telar-story/camera-travel.js
   var RHO = Math.SQRT2;
@@ -5468,6 +4567,1144 @@
     }
   };
 
+  // assets/js/telar-story/move-plan.js
+  function timeMove(from, to) {
+    const seconds = moveSeconds(travelBetween(from - 1, to - 1));
+    setMoveSeconds(seconds);
+    return seconds;
+  }
+  function keyboardTarget(direction, inFlight, position) {
+    const step = direction === "forward" ? 1 : -1;
+    if (inFlight !== null) return inFlight + step;
+    const rounded = Math.round(position);
+    if (Math.abs(position - rounded) < 0.01) return rounded + step;
+    return direction === "forward" ? Math.ceil(position) : Math.floor(position);
+  }
+
+  // assets/js/telar-story/story-input.js
+  function isInsidePanel(node) {
+    return node.closest(".offcanvas") !== null || node.closest("[data-telar-panel]") !== null;
+  }
+  function isStoryInput({ deltaY, event } = {}) {
+    if (!event) return true;
+    if (event.ctrlKey) return false;
+    if (deltaY === 0) return false;
+    const path = event.composedPath();
+    return !path.some((node) => node instanceof HTMLElement && isInsidePanel(node));
+  }
+
+  // assets/js/telar-story/scroll-engine.js
+  var lenis;
+  var snap;
+  var snapRemovers = [];
+  var rafId;
+  var dwellTimer;
+  var dwellHeld;
+  var lastInputAt;
+  var recentSizes;
+  var runStart;
+  var snapRun;
+  var snapRef;
+  var landedAt;
+  var _resetInputHistory = () => {
+    dwellHeld = false;
+    snapRun = null;
+    snapRef = Infinity;
+    lastInputAt = runStart = -Infinity;
+    recentSizes = [];
+  };
+  _resetInputHistory();
+  var scrubEndTimer;
+  var cardStackEl;
+  var totalPositions = 0;
+  var keyboardNavInFlight = false;
+  var navToken = 0;
+  var navSeq = 0;
+  var navTarget = null;
+  var navTargetToken = 0;
+  var scrollDirection = 1;
+  var previousPosition = 0;
+  var moveTarget = null;
+  var moveTargetToken = 0;
+  var buttonMoveToken = 0;
+  var remapping = false;
+  function beginNav() {
+    navToken = ++navSeq;
+    return navToken;
+  }
+  function _recordMoveTarget(token, position) {
+    moveTarget = position;
+    moveTargetToken = token;
+  }
+  function _stepPx() {
+    return state.scrollStepPx || window.innerHeight;
+  }
+  function _stateLanding(token, position) {
+    if (navToken === token) state.scrollPosition = position;
+  }
+  function endNav(token) {
+    if (navToken === token) navToken = 0;
+  }
+  function _clampPosition(position) {
+    return Math.max(0, Math.min(position, totalPositions - 1));
+  }
+  var SCROLL_MOVING_PX = 0.5;
+  var armedAt = 0;
+  var REST_TOLERANCE = 1e-3;
+  var END_TOLERANCE = 0.01;
+  var WHEEL_GESTURE_GAP_MS = 200;
+  var RISE_PX = 2;
+  var MAX_HOLD_MS = 3e3;
+  function _endDwell() {
+    const now = performance.now();
+    const wait = Math.min(WHEEL_GESTURE_GAP_MS - (now - lastInputAt), landedAt + MAX_HOLD_MS - now);
+    dwellHeld = runStart === snapRun && wait > 0;
+    dwellTimer = dwellHeld ? setTimeout(_endDwell, wait) : null;
+    if (!dwellTimer && !state.isPanelOpen) lenis.start();
+  }
+  function _beginsGesture(event, now, size) {
+    if (event?.type?.startsWith("touch")) return true;
+    if (runStart === snapRun && !state.isSnapping && size >= snapRef) return true;
+    return now - lastInputAt >= WHEEL_GESTURE_GAP_MS ? !(size < (recentSizes.at(-1) ?? 0)) : size > Math.max(0, ...recentSizes) + RISE_PX;
+  }
+  function _noteInput({ deltaY = 0, event } = {}) {
+    const now = performance.now(), size = Math.abs(deltaY);
+    if (_beginsGesture(event, now, size)) [runStart, recentSizes] = [now, []];
+    [recentSizes, lastInputAt] = [[...recentSizes.slice(-2), size], now];
+    if (dwellHeld && runStart !== snapRun) _clearDwell();
+  }
+  function initScrollEngine(stepCount) {
+    const surface = document.querySelector(".scroll-surface");
+    const cardStack = document.querySelector(".card-stack");
+    if (!surface || !cardStack) {
+      console.error("scroll-engine: .scroll-surface or .card-stack not found in DOM");
+      return;
+    }
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (dwellTimer) {
+      clearTimeout(dwellTimer);
+      dwellTimer = null;
+    }
+    if (scrubEndTimer) {
+      clearTimeout(scrubEndTimer);
+      scrubEndTimer = null;
+    }
+    _resetInputHistory();
+    armedAt = navToken = navTargetToken = moveTargetToken = buttonMoveToken = 0;
+    navTarget = moveTarget = null;
+    remapping = keyboardNavInFlight = false;
+    state.steps = Array.from(document.querySelectorAll(".story-step"));
+    history.scrollRestoration = "manual";
+    totalPositions = stepCount + 1 + (hasNextCard() ? 1 : 0);
+    state.scrollStepPx = window.innerHeight;
+    surface.style.height = `${totalPositions * state.scrollStepPx}px`;
+    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    lenis = new Lenis({
+      lerp: 0.06,
+      // lower = heavier, more contemplative feel
+      smoothWheel: !prefersReduced,
+      wheelMultiplier: 0.5,
+      // scroll sensitivity
+      autoRaf: false,
+      // we drive the rAF loop manually
+      prevent: isInsidePanel
+      // let wheel events pass through inside open panels
+    });
+    snap = new Snap(lenis, {
+      type: "lock",
+      velocityThreshold: 0.5,
+      debounce: 150,
+      distanceThreshold: "20%",
+      lerp: 0.08,
+      onSnapStart: () => {
+        state.isSnapping = true;
+        [snapRun, snapRef] = [runStart, recentSizes.at(-1) ?? Infinity];
+      },
+      onSnapComplete: () => {
+        if (_endSnapCutShort()) return;
+        state.isSnapping = false;
+        const layoutStale = remapping || window.innerHeight !== _stepPx();
+        const finalPosition = layoutStale && Number.isInteger(snap.currentSnapIndex) ? snap.currentSnapIndex : lenis.animatedScroll / _stepPx();
+        updateScrollPosition(finalPosition);
+        writeHash();
+        lenis.stop();
+        landedAt = performance.now();
+        dwellTimer = setTimeout(_endDwell, moveSecondsNow() * 1e3);
+      }
+    });
+    registerSnapPoints(totalPositions);
+    cardStackEl = cardStack;
+    lenis.on("virtual-scroll", (payload) => {
+      const readerInput = isStoryInput(payload);
+      if (readerInput) _noteInput(payload);
+      cardStack.classList.add("is-scrubbing");
+      if (readerInput && !(payload?.event && (lenis.isStopped || lenis.isLocked))) {
+        navTarget = null;
+        keyboardNavInFlight = false;
+        navToken = 0;
+        buttonMoveToken = 0;
+        setMoveSeconds(moveSeconds(0));
+      }
+      armScrubEnd();
+    });
+    lenis.on("scroll", (l) => {
+      if (remapping || window.innerHeight !== _stepPx()) return;
+      const position = l.animatedScroll / _stepPx();
+      if (position !== previousPosition) {
+        scrollDirection = position > previousPosition ? 1 : -1;
+        previousPosition = position;
+      }
+      updateScrollPosition(position);
+      if (!navToken && Math.abs(l.animatedScroll - armedAt) >= SCROLL_MOVING_PX) {
+        armedAt = l.animatedScroll;
+        armScrubEnd();
+      }
+    });
+    rafId = requestAnimationFrame(function raf(time) {
+      lenis.raf(time);
+      rafId = requestAnimationFrame(raf);
+    });
+    onViewportResize(({ viewport }) => {
+      if (viewport.h === _stepPx()) {
+        surface.style.height = `${totalPositions * viewport.h}px`;
+        lenis.resize();
+        registerSnapPoints(totalPositions);
+        return;
+      }
+      _remapToHeight(surface, viewport.h);
+    });
+    state.lenis = lenis;
+    state.snap = snap;
+    initKeyboardNavigation();
+    initializeLoadingShimmer();
+  }
+  function armScrubEnd() {
+    clearTimeout(scrubEndTimer);
+    scrubEndTimer = setTimeout(endScrub, 100);
+  }
+  function endScrub({ carry = true, settle = true } = {}) {
+    clearTimeout(scrubEndTimer);
+    scrubEndTimer = null;
+    if (!cardStackEl) return;
+    cardStackEl.classList.remove("is-scrubbing");
+    if (!lenis) return;
+    const position = lenis.animatedScroll / _stepPx();
+    if (settle) _settleSteps(position);
+    if (carry) carryToNearestStep(position);
+  }
+  function _settleSteps(position) {
+    settleCards(hasNextCard() ? Math.min(position, state.steps.length) : position);
+  }
+  function carryToNearestStep(position) {
+    if (navToken || state.isSnapping) return;
+    const target = scrollDirection < 0 ? Math.floor(position) : Math.ceil(position);
+    if (Math.abs(position - target) < REST_TOLERANCE) return;
+    if (target < 0 || target >= totalPositions) return;
+    const nearest = target;
+    const token = beginNav();
+    _recordMoveTarget(token, nearest);
+    const seconds = timeMove(position, nearest);
+    moveNextCardTo(nearest);
+    lenis.scrollTo(nearest * _stepPx(), {
+      duration: seconds,
+      easing: (t) => 1 - Math.pow(1 - t, 3),
+      // ease-out cubic
+      onComplete: () => {
+        _stateLanding(token, nearest);
+        endNav(token);
+        writeHash();
+      }
+    });
+  }
+  function _positionToKeep() {
+    const px = _stepPx();
+    let position = state.scrollPosition;
+    let moving = false;
+    if (lenis.isScrolling === "smooth") {
+      moving = true;
+      if (navToken && moveTargetToken === navToken && moveTarget !== null) {
+        position = moveTarget;
+      } else if (state.isSnapping && Number.isInteger(snap.currentSnapIndex)) {
+        position = snap.currentSnapIndex;
+      } else {
+        position = lenis.targetScroll / px;
+      }
+    }
+    const rounded = Math.round(position);
+    if (Math.abs(position - rounded) < REST_TOLERANCE) position = rounded;
+    return { position: _clampPosition(position), moving };
+  }
+  function _remapToHeight(surface, height) {
+    const { position, moving } = _positionToKeep();
+    const enteredFrom = state.currentIndex;
+    remapping = true;
+    if (moving && !lenis.isStopped) {
+      lenis.stop();
+      lenis.start();
+    }
+    state.scrollStepPx = height;
+    surface.style.height = `${totalPositions * height}px`;
+    lenis.resize();
+    lenis.scrollTo(position * height, { immediate: true, force: true });
+    remapping = false;
+    registerSnapPoints(totalPositions);
+    if (moving) {
+      navToken = 0;
+      navTarget = null;
+      navTargetToken = 0;
+      buttonMoveToken = 0;
+      keyboardNavInFlight = false;
+      state.isSnapping = false;
+      if (Number.isInteger(position)) snap.currentSnapIndex = position;
+    }
+    previousPosition = position;
+    updateScrollPosition(position);
+    armScrubEnd();
+    if (moving || state.currentIndex !== enteredFrom) writeHash();
+  }
+  function _endSnapCutShort() {
+    const end = snap.currentSnapIndex;
+    if (end !== 0 && end !== totalPositions - 1) return false;
+    if (remapping || window.innerHeight !== _stepPx()) return false;
+    if (Math.abs(lenis.animatedScroll / _stepPx() - end) < END_TOLERANCE) return false;
+    lenis.stop();
+    lenis.start();
+    snap.goTo(end);
+    return true;
+  }
+  function registerSnapPoints(count) {
+    snapRemovers.forEach((fn) => fn());
+    snapRemovers = [];
+    for (let i = 0; i < count; i++) {
+      snapRemovers.push(snap.add(i * _stepPx()));
+    }
+  }
+  function advanceToStep(targetIndex) {
+    if (targetIndex < -1 || targetIndex > lastPosition()) return false;
+    const lenisInstance = state.lenis || lenis;
+    if (!lenisInstance) return false;
+    _clearDwell();
+    if (lenisInstance.isStopped || lenisInstance.isLocked) return false;
+    const token = beginNav();
+    buttonMoveToken = token;
+    keyboardNavInFlight = false;
+    navTarget = null;
+    _recordMoveTarget(token, targetIndex + 1);
+    const seconds = timeMove(lenisInstance.animatedScroll / _stepPx(), targetIndex + 1);
+    endScrub({ carry: false });
+    const targetPx = (targetIndex + 1) * _stepPx();
+    _endMoveHeldAt(lenisInstance, targetPx);
+    lenisInstance.scrollTo(targetPx, {
+      duration: seconds,
+      easing: (t) => 1 - Math.pow(1 - t, 3),
+      // ease-out cubic
+      onComplete: () => {
+        _stateLanding(token, targetIndex + 1);
+        if (buttonMoveToken === token) buttonMoveToken = 0;
+        endNav(token);
+        followEngine(state.currentIndex);
+        writeHash();
+      }
+    });
+    return true;
+  }
+  function buttonHeading() {
+    const ownMove = navToken && (navToken === buttonMoveToken || navToken === navTargetToken);
+    if (ownMove && moveTargetToken === navToken && moveTarget !== null) return moveTarget - 1;
+    return state.currentIndex;
+  }
+  function _endMoveHeldAt(lenisInstance, px) {
+    if (px !== lenisInstance.targetScroll || lenisInstance.isScrolling !== "smooth") return;
+    keyboardNavInFlight = false;
+    lenisInstance.stop();
+    lenisInstance.start();
+  }
+  function jumpScrollTo(px) {
+    standDownMoves();
+    _endMoveHeldAt(state.lenis, px);
+    state.lenis.scrollTo(px, { immediate: true, force: true });
+  }
+  function isMoveInFlight() {
+    return navToken !== 0 || keyboardNavInFlight || state.isSnapping === true;
+  }
+  function standDownMoves() {
+    navToken = 0;
+    navTarget = null;
+    navTargetToken = 0;
+    moveTarget = null;
+    moveTargetToken = 0;
+    buttonMoveToken = 0;
+    keyboardNavInFlight = false;
+    state.isSnapping = false;
+  }
+  function _clearDwell() {
+    dwellHeld = false;
+    if (dwellTimer) {
+      clearTimeout(dwellTimer);
+      dwellTimer = null;
+      if (!state.isPanelOpen) lenis.start();
+    }
+  }
+  function _activateKeyboardTarget(target, direction) {
+    const targetStep = Math.min(target, state.steps.length) - 1;
+    if (targetStep >= 0 && targetStep !== state.currentIndex) {
+      _enterStep(targetStep, direction);
+    } else if (targetStep < 0 && state.currentIndex >= 0) {
+      _enterStep(-1, "backward");
+    }
+    moveNextCardTo(target);
+  }
+  function _enterStep(stepIndex, direction) {
+    if (stepIndex < 0) {
+      goToStep(-1, "backward");
+    } else {
+      state.scrollDriven = true;
+      activateCard(stepIndex, direction);
+      state.scrollDriven = false;
+      state.currentIndex = stepIndex;
+      updateViewerInfo(stepIndex);
+      if (state.onStepChange) state.onStepChange(stepIndex);
+    }
+    followEngine(stepIndex);
+  }
+  function keyboardNav(direction) {
+    if (!lenis) return;
+    const inFlight = navTargetToken === navToken ? navTarget : null;
+    if (inFlight !== null && _clampPosition(inFlight + (direction === "forward" ? 1 : -1)) === inFlight) {
+      return;
+    }
+    const token = beginNav();
+    navTargetToken = token;
+    state.isSnapping = false;
+    endScrub({ carry: false, settle: false });
+    _clearDwell();
+    const vh = _stepPx();
+    const position = lenis.animatedScroll / vh;
+    const isExact = Math.abs(position - Math.round(position)) < 0.01;
+    const rounded = Math.round(position);
+    const target = _clampPosition(keyboardTarget(direction, inFlight, position));
+    if (inFlight === null && target === rounded && isExact) {
+      endNav(token);
+      return;
+    }
+    navTarget = target;
+    _recordMoveTarget(token, target);
+    const seconds = timeMove(position, target);
+    _settleSteps(target);
+    snap.currentSnapIndex = target;
+    _activateKeyboardTarget(target, direction);
+    keyboardNavInFlight = true;
+    _endMoveHeldAt(lenis, target * vh);
+    lenis.scrollTo(target * vh, {
+      force: true,
+      duration: seconds,
+      easing: (t) => 1 - Math.pow(1 - t, 3),
+      // ease-out cubic
+      onComplete: () => {
+        _stateLanding(token, target);
+        if (navToken === token) {
+          keyboardNavInFlight = false;
+          navTarget = null;
+        }
+        endNav(token);
+        writeHash();
+      }
+    });
+  }
+  function getScrollEngineState() {
+    return {
+      lenis,
+      snap,
+      position: state.scrollPosition,
+      progress: state.scrollProgress
+    };
+  }
+  function updateScrollPosition(position) {
+    const contentPos = position - 1;
+    const maxContent = state.steps.length - 1;
+    state.scrollPosition = position;
+    if (position < 1) {
+      state.scrollProgress = 0;
+      if (state.currentIndex >= 0 && !keyboardNavInFlight) {
+        _enterStep(-1, "backward");
+      }
+      if (!keyboardNavInFlight) settleCards(position);
+      _followNextCard(position);
+      return;
+    }
+    const clamped = Math.min(maxContent, contentPos);
+    const stepIndex = Math.floor(clamped);
+    const progress = clamped - stepIndex;
+    state.scrollProgress = progress;
+    if (!keyboardNavInFlight || progress >= 1e-3) setCardProgress(stepIndex, progress);
+    lerpIiifPosition(stepIndex, progress, state.stepsData);
+    if (stepIndex !== state.currentIndex && !keyboardNavInFlight) {
+      _enterStep(stepIndex, stepIndex > state.currentIndex ? "forward" : "backward");
+    }
+    _followNextCard(position);
+  }
+  function _followNextCard(position) {
+    if (!navToken) moveNextCardTo(position);
+  }
+
+  // assets/js/telar-story/navigation.js
+  function initKeyboardNavigation() {
+    document.addEventListener("keydown", handleKeyboard);
+  }
+  function goToStep(newIndex, direction = "forward") {
+    if (newIndex < -1 || newIndex >= state.steps.length) return;
+    state.currentIndex = newIndex;
+    if (newIndex === -1) {
+      _restoreIntro();
+      return;
+    }
+    activateCard(newIndex, direction);
+    updateViewerInfo(newIndex);
+    if (state.onStepChange) state.onStepChange(newIndex);
+  }
+  function _restoreIntro() {
+    _showIntroCard();
+    _sendFirstTextCardOffScreen();
+    releaseTitleCardsForIntro();
+    _sendPlateOffScreen(state.viewerPlates?.[window.storyData?.firstObject]);
+    state.currentObjectScene = { objectId: null, scenePosition: 0 };
+    _hideStepChrome();
+    if (state.onStepChange) state.onStepChange(-1);
+  }
+  function _showIntroCard() {
+    const intro = document.querySelector(".story-intro");
+    if (!intro) return;
+    intro.style.transition = "transform var(--card-motion-duration) var(--card-motion-easing)";
+    intro.style.transform = "translateY(0)";
+  }
+  function _sendFirstTextCardOffScreen() {
+    const firstCard = state.textCards?.[0];
+    if (!firstCard) return;
+    firstCard.classList.remove("is-active", "is-stacked");
+    const rot = parseFloat(firstCard.dataset.messinessRot || 0);
+    const offX = parseFloat(firstCard.dataset.messinessOffX || 0);
+    const offY = parseFloat(firstCard.dataset.messinessOffY || 0);
+    firstCard.style.transform = `translateY(100vh) rotate(${rot}deg) translate(${offX}px, ${offY}px)`;
+  }
+  function _sendPlateOffScreen(plate) {
+    if (!plate) return;
+    plate.container.style.transform = "translateY(100%)";
+    plate.container.classList.remove("is-active");
+  }
+  function _hideStepChrome() {
+    updateViewerInfo(-1);
+    const creditBadge = document.getElementById("object-credits-badge");
+    if (creditBadge) creditBadge.classList.add("d-none");
+  }
+  function recordButtonStep(index2) {
+    if (state.lenis) return;
+    state.currentIndex = index2;
+    if (state.onStepChange) state.onStepChange(index2);
+  }
+  function jumpButtonsTo(index2) {
+    state.currentButtonStep = index2;
+    state.buttonInIntro = false;
+    state.steps.forEach((step, i) => step.classList.toggle("mobile-active", i === index2));
+    updateButtonNavStates();
+    recordButtonStep(index2);
+  }
+  function putButtonsOnIntro() {
+    if (!state.buttonNavButtons) return;
+    state.buttonInIntro = true;
+    state.currentButtonStep = 0;
+    state.steps.forEach((step, i) => step.classList.toggle("mobile-active", i === 0));
+    updateButtonNavStates();
+  }
+  function followEngine(index2) {
+    if (!state.buttonNavButtons) return;
+    if (index2 < 0) {
+      putButtonsOnIntro();
+    } else {
+      jumpButtonsTo(index2);
+    }
+  }
+  function createNavigationButtons() {
+    if (document.querySelector(".mobile-nav")) {
+      console.warn("Navigation buttons already exist, skipping creation");
+      return null;
+    }
+    const navContainer = document.createElement("div");
+    navContainer.className = "mobile-nav";
+    const prevButton = document.createElement("button");
+    prevButton.className = "mobile-prev";
+    prevButton.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" height="32" viewBox="0 -960 960 960" width="32" fill="currentColor"><path d="M440-160v-487L216-423l-56-57 320-320 320 320-56 57-224-224v487h-80Z"/></svg>';
+    prevButton.setAttribute("aria-label", "Previous step");
+    const nextButton = document.createElement("button");
+    nextButton.className = "mobile-next";
+    nextButton.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" height="32" viewBox="0 -960 960 960" width="32" fill="currentColor"><path d="M440-800v487L216-537l-56 57 320 320 320-320-56-57-224 224v-487h-80Z"/></svg>';
+    nextButton.setAttribute("aria-label", "Next step");
+    navContainer.appendChild(prevButton);
+    navContainer.appendChild(nextButton);
+    document.body.appendChild(navContainer);
+    return { container: navContainer, prev: prevButton, next: nextButton };
+  }
+  function initializeButtonNavigation() {
+    document.documentElement.dataset.navigation = "buttons";
+    state.steps = Array.from(document.querySelectorAll(".story-step"));
+    initializeLoadingShimmer();
+    state.steps.forEach((step) => {
+      step.classList.remove("mobile-active");
+    });
+    if (state.steps.length > 0) {
+      state.steps[0].classList.add("mobile-active");
+      state.currentButtonStep = 0;
+    }
+    state.buttonInIntro = !!document.querySelector(".story-intro");
+    const buttons = createNavigationButtons();
+    if (!buttons) return;
+    state.buttonNavButtons = { prev: buttons.prev, next: buttons.next };
+    buttons.prev.addEventListener("click", goToPreviousButtonStep);
+    buttons.next.addEventListener("click", goToNextButtonStep);
+    updateButtonNavStates();
+    initKeyboardNavigation();
+  }
+  function goToNextButtonStep() {
+    if (state.lenis) {
+      _moveThroughEngine(buttonHeading() + 1);
+      return;
+    }
+    if (state.buttonInIntro) {
+      _dismissButtonIntro();
+      return;
+    }
+    if (state.nextCardShown || state.currentButtonStep >= lastPosition()) {
+      return;
+    }
+    if (state.currentButtonStep === state.steps.length - 1) {
+      _moveOverNextCard(showNextCard);
+      return;
+    }
+    goToButtonStep(state.currentButtonStep + 1);
+  }
+  function goToPreviousButtonStep() {
+    if (state.lenis) {
+      _moveThroughEngine(buttonHeading() - 1);
+      return;
+    }
+    if (state.buttonInIntro) {
+      return;
+    }
+    if (state.nextCardShown) {
+      _moveOverNextCard(hideNextCard);
+      return;
+    }
+    if (state.currentButtonStep === 0) {
+      _restoreButtonIntro();
+      return;
+    }
+    goToButtonStep(state.currentButtonStep - 1);
+  }
+  function _moveOverNextCard(move) {
+    if (state.buttonNavCooldown) return;
+    state.buttonNavCooldown = true;
+    setTimeout(() => {
+      state.buttonNavCooldown = false;
+    }, BUTTON_NAV_COOLDOWN);
+    setMoveSeconds(moveSeconds(0));
+    move();
+    updateButtonNavStates();
+  }
+  function _restoreButtonIntro() {
+    if (state.buttonNavCooldown) return;
+    state.buttonNavCooldown = true;
+    setTimeout(() => {
+      state.buttonNavCooldown = false;
+    }, BUTTON_NAV_COOLDOWN);
+    setMoveSeconds(moveSeconds(0));
+    _showIntroCard();
+    _sendFirstTextCardOffScreen();
+    releaseTitleCardsForIntro();
+    _sendPlateOffScreen(state.viewerPlates[0]);
+    state.currentObjectScene = { objectId: null, scenePosition: 0 };
+    _hideStepChrome();
+    putButtonsOnIntro();
+    recordButtonStep(-1);
+    writeHash();
+  }
+  function _dismissButtonIntro() {
+    if (state.buttonNavCooldown) return;
+    state.buttonNavCooldown = true;
+    setTimeout(() => {
+      state.buttonNavCooldown = false;
+    }, BUTTON_NAV_COOLDOWN);
+    state.buttonInIntro = false;
+    setMoveSeconds(moveSeconds(0));
+    const intro = document.querySelector(".story-intro");
+    if (intro) {
+      intro.style.transition = "transform var(--card-motion-duration) var(--card-motion-easing)";
+      intro.style.transform = "translateY(-100%)";
+    }
+    state.currentButtonStep = 0;
+    activateCard(0, "forward");
+    updateViewerInfo(0);
+    updateButtonNavStates();
+    recordButtonStep(0);
+    writeHash();
+  }
+  function _moveThroughEngine(newIndex) {
+    if (newIndex < -1 || newIndex > lastPosition()) return;
+    if (state.buttonNavCooldown) return;
+    if (!advanceToStep(newIndex)) return;
+    state.buttonNavCooldown = true;
+    setTimeout(() => {
+      state.buttonNavCooldown = false;
+    }, BUTTON_NAV_COOLDOWN);
+    if (newIndex >= 0) {
+      const plate = state.viewerPlates[state.stepToScene[newIndex]];
+      if (!plate || !plate.isReady) showViewerSkeletonState();
+    }
+  }
+  function goToButtonStep(newIndex) {
+    if (newIndex < 0 || newIndex >= state.steps.length) {
+      return;
+    }
+    if (state.buttonNavCooldown) {
+      return;
+    }
+    const plate = state.viewerPlates[state.stepToScene[newIndex]];
+    if (!plate || !plate.isReady) {
+      showViewerSkeletonState();
+    }
+    state.buttonNavCooldown = true;
+    setTimeout(() => {
+      state.buttonNavCooldown = false;
+    }, BUTTON_NAV_COOLDOWN);
+    const direction = newIndex > state.currentButtonStep ? "forward" : "backward";
+    const travel = travelBetween(state.currentButtonStep, newIndex);
+    state.steps[state.currentButtonStep].classList.remove("mobile-active");
+    state.steps[newIndex].classList.add("mobile-active");
+    state.currentButtonStep = newIndex;
+    updateButtonNavStates();
+    setMoveSeconds(moveSeconds(travel));
+    activateCard(newIndex, direction);
+    updateViewerInfo(newIndex);
+    recordButtonStep(newIndex);
+    writeHash();
+  }
+  function updateButtonNavStates() {
+    if (!state.buttonNavButtons) return;
+    state.buttonNavButtons.prev.disabled = !!state.buttonInIntro;
+    state.buttonNavButtons.next.disabled = state.nextCardShown || state.currentButtonStep === lastPosition();
+  }
+  var KEY_ACTIONS = /* @__PURE__ */ new Map([
+    ["ArrowDown", (e) => _stepKey(e, "forward")],
+    ["PageDown", (e) => _stepKey(e, "forward")],
+    ["ArrowUp", (e) => _stepKey(e, "backward")],
+    ["PageUp", (e) => _stepKey(e, "backward")],
+    ["ArrowRight", (e) => _rightKey(e)],
+    ["ArrowLeft", (e) => _leftKey(e)],
+    ["Escape", (e) => _escapeKey(e)],
+    [" ", (e) => _spaceKey(e)],
+    ["Home", (e) => _edgeKey(e, "start")],
+    ["End", (e) => _edgeKey(e, "end")]
+  ]);
+  var REPEAT_CANCELLED_KEYS = /* @__PURE__ */ new Set([
+    "ArrowDown",
+    "PageDown",
+    "ArrowUp",
+    "PageUp",
+    "Home",
+    "End",
+    " "
+  ]);
+  function handleKeyboard(e) {
+    if (cardControlTookKey(e)) return;
+    if (e.repeat && !state.isPanelOpen) {
+      _repeatKey(e);
+      return;
+    }
+    KEY_ACTIONS.get(e.key)?.(e);
+  }
+  function _repeatKey(e) {
+    if (_isInOpenDialog(e)) return;
+    if (e.key === " " && _isSpaceControl(e)) return;
+    if (REPEAT_CANCELLED_KEYS.has(e.key)) e.preventDefault();
+  }
+  function _stepKey(e, direction) {
+    if (_isInOpenDialog(e)) return;
+    if (_panelTookScroll(direction === "forward" ? 40 : -40)) return;
+    e.preventDefault();
+    _navigateStep(direction);
+  }
+  function _rightKey(e) {
+    if (_isInOpenDialog(e)) return;
+    e.preventDefault();
+    _openNextLayer();
+  }
+  function _leftKey(e) {
+    if (_isInOpenDialog(e)) return;
+    e.preventDefault();
+    _closeTopmostPanel(e);
+  }
+  function _escapeKey(e) {
+    if (_isInOpenDialog(e)) return;
+    _closeTopmostPanel(e);
+  }
+  var SPACE_CONTROLS = 'button, summary, [role="button"], input, select, textarea, [contenteditable]:not([contenteditable="false"])';
+  function _isSpaceControl(e) {
+    const target = e.target;
+    return !!(target && target.closest && target.closest(SPACE_CONTROLS));
+  }
+  function _isInOpenDialog(e) {
+    const target = e.target;
+    return !!(target && target.closest && target.closest(".modal, dialog[open]"));
+  }
+  function _edgeKey(e, edge) {
+    if (state.isPanelOpen || _isInOpenDialog(e)) return;
+    e.preventDefault();
+    if (state.scrollLockActive) return;
+    if (edge === "start") {
+      navigateToIntro();
+    } else if (hasNextCard()) {
+      navigateToNextCard();
+    } else {
+      navigateToStep(state.steps.length);
+    }
+  }
+  function _spaceKey(e) {
+    if (_isSpaceControl(e) || _isInOpenDialog(e)) return;
+    e.preventDefault();
+    if (_panelTookScroll(e.shiftKey ? -100 : 100)) return;
+    const direction = e.shiftKey ? "backward" : "forward";
+    _navigateStep(direction);
+  }
+  function _panelTookScroll(delta) {
+    if (!state.isPanelOpen) return false;
+    scrollOpenPanel(delta);
+    return true;
+  }
+  function _navigateStep(direction) {
+    if (state.scrollLockActive) return;
+    if (state.lenis) {
+      keyboardNav(direction);
+      return;
+    }
+    if (direction === "forward") {
+      goToNextButtonStep();
+    } else {
+      goToPreviousButtonStep();
+    }
+  }
+  function _openNextLayer() {
+    if (state.nextCardShown) return;
+    if (!state.isPanelOpen) {
+      _openLayerWithContent("layer1", stepHasLayer1Content);
+      return;
+    }
+    if (state.panelStack.length === 1 && state.panelStack[0]?.type === "layer1") {
+      _openLayerWithContent("layer2", stepHasLayer2Content);
+    }
+  }
+  function _openLayerWithContent(type, hasContent) {
+    const step = getCurrentStepData();
+    const stepNumber = getCurrentStepNumber();
+    if (step && hasContent(step)) {
+      openPanel(type, stepNumber);
+    }
+  }
+  function _closeTopmostPanel(e) {
+    if (!state.isPanelOpen) return;
+    e.preventDefault();
+    closeTopPanel();
+  }
+  function scrollOpenPanel(delta) {
+    const top = state.panelStack[state.panelStack.length - 1];
+    if (!top) return;
+    const panel = document.getElementById(`panel-${top.type}`);
+    const body = panel?.querySelector(".offcanvas-body");
+    if (body) body.scrollBy({ top: delta, behavior: "smooth" });
+  }
+  function getCurrentStepNumber() {
+    if (state.currentIndex < 0 || state.currentIndex >= state.steps.length) {
+      return null;
+    }
+    return state.steps[state.currentIndex].dataset.step;
+  }
+  function getCurrentStepData() {
+    const stepNumber = getCurrentStepNumber();
+    if (!stepNumber) return null;
+    const steps = window.storyData?.steps || [];
+    return steps.find((s) => s.step == stepNumber);
+  }
+  function updateViewerInfo(stepIndex) {
+    const counter = document.getElementById("step-counter");
+    const infoElement = document.getElementById("current-object-title");
+    if (!counter || !infoElement) return;
+    if (stepIndex < 0) {
+      counter.classList.add("d-none");
+      return;
+    }
+    counter.classList.remove("d-none");
+    const total = (window.storyData?.steps || []).filter((s) => !s._metadata).length;
+    const stepTemplate = window.telarLang.stepNumber || "Step {{ number }}";
+    const display = stepTemplate.replace("{{ number }}", stepIndex + 1);
+    infoElement.textContent = total > 0 ? `${display} / ${total}` : display;
+  }
+
+  // assets/js/telar-story/deep-link.js
+  var _deepLinkTimers = [];
+  var _lastPanelCloseAt = -Infinity;
+  function _cancelDeepLinkTimers() {
+    _deepLinkTimers.forEach(clearTimeout);
+    _deepLinkTimers = [];
+    window.removeEventListener("wheel", _cancelDeepLinkTimers);
+    window.removeEventListener("keydown", _cancelDeepLinkTimers);
+    window.removeEventListener("touchstart", _cancelDeepLinkTimers);
+  }
+  function _armDeepLinkCancellation() {
+    window.addEventListener("wheel", _cancelDeepLinkTimers, { passive: true });
+    window.addEventListener("keydown", _cancelDeepLinkTimers);
+    window.addEventListener("touchstart", _cancelDeepLinkTimers, { passive: true });
+  }
+  var FRAGMENT_RE = /^#s(\d+)(?:l(\d+)(?:(g)(\d+))?)?$/;
+  function parseFragment(hash) {
+    if (!hash || hash === "#") return null;
+    const m = FRAGMENT_RE.exec(hash);
+    if (!m) return null;
+    return {
+      step: parseInt(m[1], 10),
+      // 1-based step number
+      layer: m[2] ? parseInt(m[2], 10) : null,
+      subType: m[3] || null,
+      // 'g' or null
+      subN: m[4] ? parseInt(m[4], 10) : null
+    };
+  }
+  function writeHash() {
+    _writeHashFragment(null);
+  }
+  function writeHashWithGlossary(n) {
+    document.getElementById("panel-glossary")?.setAttribute("data-deep-link-n", String(n));
+    _writeHashFragment(n);
+  }
+  function _writeHashFragment(glossaryN) {
+    const idx = state.currentIndex;
+    let hash = "";
+    if (idx >= 0) {
+      hash = `#s${idx + 1}`;
+      if (state.panelStack.length > 0) {
+        for (let i = state.panelStack.length - 1; i >= 0; i--) {
+          const layerMatch = state.panelStack[i].type.match(/^layer(\d+)$/);
+          if (layerMatch) {
+            hash += `l${layerMatch[1]}`;
+            if (glossaryN !== null) {
+              hash += `g${glossaryN}`;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (hash) {
+      history.replaceState(null, "", hash);
+    } else {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }
+  function navigateToIntro() {
+    _cancelDeepLinkTimers();
+    closeAllPanels();
+    setMoveSeconds(moveSeconds(0));
+    hideNextCard(-1);
+    reconcileStackForJump(-1);
+    reconcilePlatesForJump(-1);
+    if (state.lenis) {
+      state.currentIndex = -1;
+      state.scrollPosition = 0;
+      jumpScrollTo(0);
+      if (state.snap) state.snap.currentSnapIndex = 0;
+      state.lenis.stop();
+      requestAnimationFrame(() => {
+        if (!state.isPanelOpen) state.lenis.start();
+      });
+    }
+    goToStep(-1, "backward");
+    putButtonsOnIntro();
+    writeHash();
+  }
+  function navigateToStep(stepNumber) {
+    const targetIndex = stepNumber - 1;
+    if (targetIndex < 0 || targetIndex >= state.steps.length) return;
+    _cancelDeepLinkTimers();
+    closeAllPanels();
+    setMoveSeconds(moveSeconds(0));
+    if (state.nextCardShown && targetIndex === state.currentIndex) {
+      _jumpPosition(targetIndex + 1);
+      hideNextCard();
+      updateButtonNavStates();
+      writeHash();
+      return;
+    }
+    hideNextCard(targetIndex);
+    reconcilePlatesForJump(targetIndex);
+    if (state.lenis) {
+      const targetPx = (targetIndex + 1) * state.scrollStepPx;
+      jumpScrollTo(targetPx);
+      if (state.snap) state.snap.currentSnapIndex = targetIndex + 1;
+      reconcileStackForJump(targetIndex);
+      activateCard(targetIndex, "forward");
+      state.currentIndex = targetIndex;
+      state.scrollPosition = targetIndex + 1;
+    } else {
+      reconcileStackForJump(targetIndex);
+      activateCard(targetIndex, "forward");
+      jumpButtonsTo(targetIndex);
+      updateViewerInfo(targetIndex);
+    }
+    writeHash();
+  }
+  function navigateToNextCard() {
+    if (state.nextCardShown) return;
+    if (state.currentIndex !== state.steps.length - 1) navigateToStep(state.steps.length);
+    setMoveSeconds(moveSeconds(0));
+    _jumpPosition(state.steps.length + 1);
+    showNextCard();
+    updateButtonNavStates();
+  }
+  function _jumpPosition(position) {
+    if (!state.lenis) return;
+    jumpScrollTo(position * state.scrollStepPx);
+    if (state.snap) state.snap.currentSnapIndex = position;
+    state.scrollPosition = position;
+  }
+  function applyDeepLinkOnLoad() {
+    const parsed = parseFragment(window.location.hash);
+    if (!parsed) return;
+    const targetIndex = Math.min(parsed.step - 1, state.steps.length - 1);
+    if (targetIndex < 0) return;
+    _jumpToIndex(targetIndex);
+    _scheduleLayerOpen(parsed, targetIndex, 100);
+  }
+  function _jumpToIndex(targetIndex) {
+    setMoveSeconds(moveSeconds(0));
+    if (state.lenis) {
+      const targetPx = (targetIndex + 1) * state.scrollStepPx;
+      state.lenis.scrollTo(targetPx, { immediate: true, force: true });
+      if (state.snap) state.snap.currentSnapIndex = targetIndex + 1;
+      reconcileStackForJump(targetIndex);
+      activateCard(targetIndex, "forward");
+      state.currentIndex = targetIndex;
+      state.scrollPosition = targetIndex + 1;
+    } else {
+      reconcileStackForJump(targetIndex);
+      activateCard(targetIndex, "forward");
+      jumpButtonsTo(targetIndex);
+      updateViewerInfo(targetIndex);
+    }
+  }
+  function _scheduleGlossaryClick(parsed, targetIndex, delay) {
+    _deepLinkTimers.push(setTimeout(() => {
+      if (state.currentIndex !== targetIndex || state.nextCardShown) return;
+      const panelContent = document.getElementById("panel-layer" + parsed.layer + "-content");
+      const target = panelContent?.querySelector(`[data-deep-link-n="${parsed.subN}"]`);
+      if (target) target.click();
+    }, delay));
+    _armDeepLinkCancellation();
+  }
+  function _scheduleLayerOpen(parsed, targetIndex, delay) {
+    if (parsed.layer === null) return;
+    const stepNumber = state.steps[targetIndex].dataset.step;
+    if (!stepNumber) return;
+    const onTarget = () => state.currentIndex === targetIndex && !state.nextCardShown;
+    if (parsed.layer >= 2) {
+      _deepLinkTimers.push(setTimeout(() => {
+        if (onTarget()) openPanel("layer1", stepNumber);
+      }, delay));
+      delay += 200;
+    }
+    _deepLinkTimers.push(setTimeout(() => {
+      if (onTarget()) openPanel("layer" + parsed.layer, stepNumber);
+    }, delay));
+    delay += 200;
+    if (parsed.subType === "g" && parsed.subN !== null) {
+      _scheduleGlossaryClick(parsed, targetIndex, delay);
+      return;
+    }
+    _armDeepLinkCancellation();
+  }
+  var PANEL_CLOSE_WAIT_MS = 400;
+  function _openLayerNumber() {
+    for (let i = state.panelStack.length - 1; i >= 0; i--) {
+      const m = state.panelStack[i].type.match(/^layer(\d+)$/);
+      if (m) return parseInt(m[1], 10);
+    }
+    return null;
+  }
+  function _namesIntro(hash, parsed) {
+    if (hash === "" || hash === "#") return true;
+    return parsed !== null && parsed.step < 1;
+  }
+  function _moveToIntroFromFragment() {
+    if (state.currentIndex !== -1 || state.panelStack.length > 0 || isMoveInFlight()) navigateToIntro();
+  }
+  function _nameLandedStep(parsed, targetIndex) {
+    if (parsed.step - 1 !== targetIndex) writeHash();
+  }
+  function _openGlossaryN() {
+    if (!state.panelStack.some((p) => p.type === "glossary")) return null;
+    const n = parseInt(document.getElementById("panel-glossary")?.dataset.deepLinkN, 10);
+    return Number.isNaN(n) ? -1 : n;
+  }
+  function _panelsBusy() {
+    if (state.panelStack.length > 0) return true;
+    if (Date.now() - _lastPanelCloseAt < PANEL_CLOSE_WAIT_MS) return true;
+    return !!document.querySelector("#panel-layer1, #panel-layer2, #panel-glossary") && !!document.querySelector(".offcanvas.show, .offcanvas.showing, .offcanvas.hiding");
+  }
+  function _openDelayAfterClose() {
+    if (!_panelsBusy()) return 100;
+    _lastPanelCloseAt = Date.now();
+    return PANEL_CLOSE_WAIT_MS;
+  }
+  function _settleOnStep(parsed, targetIndex) {
+    const wantG = parsed.subType === "g" ? parsed.subN : null;
+    const curG = _openGlossaryN();
+    if (_openLayerNumber() !== parsed.layer) {
+      _cancelDeepLinkTimers();
+      const delay = _openDelayAfterClose();
+      closeAllPanels();
+      writeHash();
+      _scheduleLayerOpen(parsed, targetIndex, delay);
+      return;
+    }
+    if (curG === wantG) {
+      _nameLandedStep(parsed, targetIndex);
+      return;
+    }
+    _cancelDeepLinkTimers();
+    if (curG !== null) {
+      closePanel("glossary");
+      _lastPanelCloseAt = Date.now();
+    }
+    writeHash();
+    if (wantG !== null) _scheduleGlossaryClick(parsed, targetIndex, curG !== null ? PANEL_CLOSE_WAIT_MS : 0);
+  }
+  function handleHashChange() {
+    if (!state.steps.length) return;
+    const hash = window.location.hash;
+    const parsed = parseFragment(hash);
+    if (_namesIntro(hash, parsed)) {
+      _moveToIntroFromFragment();
+      return;
+    }
+    if (!parsed) return;
+    const targetIndex = Math.min(parsed.step - 1, state.steps.length - 1);
+    if (state.currentIndex === targetIndex && !isMoveInFlight() && !state.nextCardShown) {
+      _settleOnStep(parsed, targetIndex);
+      return;
+    }
+    const delay = _openDelayAfterClose();
+    navigateToStep(targetIndex + 1);
+    _scheduleLayerOpen(parsed, targetIndex, delay);
+  }
+
   // assets/js/telar-story/panels.js
   var PANEL_TYPES = ["layer1", "layer2", "glossary"];
   function initializePanels() {
@@ -5760,1073 +5997,1222 @@
     }
   }
 
-  // assets/js/telar-story/deep-link.js
-  var _deepLinkTimers = [];
-  var _lastPanelCloseAt = -Infinity;
-  function _cancelDeepLinkTimers() {
-    _deepLinkTimers.forEach(clearTimeout);
-    _deepLinkTimers = [];
-    window.removeEventListener("wheel", _cancelDeepLinkTimers);
-    window.removeEventListener("keydown", _cancelDeepLinkTimers);
-    window.removeEventListener("touchstart", _cancelDeepLinkTimers);
+  // assets/js/iiif-thumbnails/resolve.js
+  function pickThumbnailSize(sizes, minWidth) {
+    if (!sizes || sizes.length === 0) return null;
+    minWidth = minWidth || 400;
+    var sorted = sizes.slice().sort(function(a, b) {
+      return a.width - b.width;
+    });
+    for (var i = 0; i < sorted.length; i++) {
+      if (sorted[i].width >= minWidth) return sorted[i];
+    }
+    return sorted[sorted.length - 1];
   }
-  function _armDeepLinkCancellation() {
-    window.addEventListener("wheel", _cancelDeepLinkTimers, { passive: true });
-    window.addEventListener("keydown", _cancelDeepLinkTimers);
-    window.addEventListener("touchstart", _cancelDeepLinkTimers, { passive: true });
+  function upgradeIIIFThumbnailUrl(url) {
+    var match = url.match(/^(.*\/full\/)[\\\/]*([^/]+)(\/0\/default\.\w+)$/);
+    if (match) {
+      return match[1] + "!600,600" + match[3];
+    }
+    return url;
   }
-  var FRAGMENT_RE = /^#s(\d+)(?:l(\d+)(?:(g)(\d+))?)?$/;
-  function parseFragment(hash) {
-    if (!hash || hash === "#") return null;
-    const m = FRAGMENT_RE.exec(hash);
-    if (!m) return null;
-    return {
-      step: parseInt(m[1], 10),
-      // 1-based step number
-      layer: m[2] ? parseInt(m[2], 10) : null,
-      subType: m[3] || null,
-      // 'g' or null
-      subN: m[4] ? parseInt(m[4], 10) : null
-    };
-  }
-  function writeHash() {
-    _writeHashFragment(null);
-  }
-  function writeHashWithGlossary(n) {
-    document.getElementById("panel-glossary")?.setAttribute("data-deep-link-n", String(n));
-    _writeHashFragment(n);
-  }
-  function _writeHashFragment(glossaryN) {
-    const idx = state.currentIndex;
-    let hash = "";
-    if (idx >= 0) {
-      hash = `#s${idx + 1}`;
-      if (state.panelStack.length > 0) {
-        for (let i = state.panelStack.length - 1; i >= 0; i--) {
-          const layerMatch = state.panelStack[i].type.match(/^layer(\d+)$/);
-          if (layerMatch) {
-            hash += `l${layerMatch[1]}`;
-            if (glossaryN !== null) {
-              hash += `g${glossaryN}`;
-            }
-            break;
-          }
-        }
+  function extractManifestImageV2(manifest) {
+    var imageServiceUrl = null;
+    var imageServiceProfile = null;
+    var fallbackImageUrl = null;
+    var firstCanvas = manifest.sequences[0] && manifest.sequences[0].canvases ? manifest.sequences[0].canvases[0] : null;
+    if (firstCanvas && firstCanvas.images && firstCanvas.images[0]) {
+      var resource = firstCanvas.images[0].resource;
+      if (resource.service) {
+        var service = Array.isArray(resource.service) ? resource.service[0] : resource.service;
+        imageServiceUrl = service["@id"] || service.id;
+        imageServiceProfile = service.profile;
+      }
+      if (resource["@id"]) {
+        fallbackImageUrl = resource["@id"];
       }
     }
-    if (hash) {
-      history.replaceState(null, "", hash);
-    } else {
-      history.replaceState(null, "", window.location.pathname + window.location.search);
+    return {
+      imageServiceUrl,
+      imageServiceProfile,
+      fallbackImageUrl
+    };
+  }
+  function extractManifestImageV3(manifest) {
+    var imageServiceUrl = null;
+    var imageServiceProfile = null;
+    var fallbackImageUrl = null;
+    var v3Canvas = manifest.items[0];
+    if (v3Canvas.items && v3Canvas.items[0] && v3Canvas.items[0].items) {
+      var annotationBody = v3Canvas.items[0].items[0].body;
+      if (annotationBody.service && annotationBody.service.length > 0) {
+        imageServiceUrl = annotationBody.service[0].id || annotationBody.service[0]["@id"];
+        imageServiceProfile = annotationBody.service[0].profile;
+      }
+      if (annotationBody.id) {
+        fallbackImageUrl = annotationBody.id;
+      }
     }
+    return {
+      imageServiceUrl,
+      imageServiceProfile,
+      fallbackImageUrl
+    };
   }
-  function navigateToIntro() {
-    _cancelDeepLinkTimers();
-    closeAllPanels();
-    setMoveSeconds(moveSeconds(0));
-    reconcileStackForJump(-1);
-    reconcilePlatesForJump(-1);
-    if (state.lenis) {
-      state.currentIndex = -1;
-      state.scrollPosition = 0;
-      jumpScrollTo(0);
-      if (state.snap) state.snap.currentSnapIndex = 0;
-      state.lenis.stop();
-      requestAnimationFrame(() => {
-        if (!state.isPanelOpen) state.lenis.start();
-      });
+  function extractManifestImage(manifest) {
+    if (manifest.sequences && manifest.sequences[0] && manifest.sequences[0].canvases) {
+      return extractManifestImageV2(manifest);
     }
-    goToStep(-1, "backward");
-    putButtonsOnIntro();
-    writeHash();
-  }
-  function navigateToStep(stepNumber) {
-    const targetIndex = stepNumber - 1;
-    if (targetIndex < 0 || targetIndex >= state.steps.length) return;
-    _cancelDeepLinkTimers();
-    closeAllPanels();
-    setMoveSeconds(moveSeconds(0));
-    reconcilePlatesForJump(targetIndex);
-    if (state.lenis) {
-      const targetPx = (targetIndex + 1) * state.scrollStepPx;
-      jumpScrollTo(targetPx);
-      if (state.snap) state.snap.currentSnapIndex = targetIndex + 1;
-      reconcileStackForJump(targetIndex);
-      activateCard(targetIndex, "forward");
-      state.currentIndex = targetIndex;
-      state.scrollPosition = targetIndex + 1;
-    } else {
-      reconcileStackForJump(targetIndex);
-      activateCard(targetIndex, "forward");
-      jumpButtonsTo(targetIndex);
-      updateViewerInfo(targetIndex);
+    if (manifest.items && manifest.items[0]) {
+      return extractManifestImageV3(manifest);
     }
-    writeHash();
+    return { imageServiceUrl: null, imageServiceProfile: null, fallbackImageUrl: null };
   }
-  function applyDeepLinkOnLoad() {
-    const parsed = parseFragment(window.location.hash);
-    if (!parsed) return;
-    const targetIndex = Math.min(parsed.step - 1, state.steps.length - 1);
-    if (targetIndex < 0) return;
-    _jumpToIndex(targetIndex);
-    _scheduleLayerOpen(parsed, targetIndex, 100);
-  }
-  function _jumpToIndex(targetIndex) {
-    setMoveSeconds(moveSeconds(0));
-    if (state.lenis) {
-      const targetPx = (targetIndex + 1) * state.scrollStepPx;
-      state.lenis.scrollTo(targetPx, { immediate: true, force: true });
-      if (state.snap) state.snap.currentSnapIndex = targetIndex + 1;
-      reconcileStackForJump(targetIndex);
-      activateCard(targetIndex, "forward");
-      state.currentIndex = targetIndex;
-      state.scrollPosition = targetIndex + 1;
-    } else {
-      reconcileStackForJump(targetIndex);
-      activateCard(targetIndex, "forward");
-      jumpButtonsTo(targetIndex);
-      updateViewerInfo(targetIndex);
+  function isLevel0Profile(profile) {
+    var entries = Array.isArray(profile) ? profile : [profile];
+    for (var i = 0; i < entries.length; i++) {
+      if (typeof entries[i] === "string" && entries[i].toLowerCase().indexOf("level0") !== -1) {
+        return true;
+      }
     }
+    return false;
   }
-  function _scheduleGlossaryClick(parsed, targetIndex, delay) {
-    _deepLinkTimers.push(setTimeout(() => {
-      if (state.currentIndex !== targetIndex) return;
-      const panelContent = document.getElementById("panel-layer" + parsed.layer + "-content");
-      const target = panelContent?.querySelector(`[data-deep-link-n="${parsed.subN}"]`);
-      if (target) target.click();
-    }, delay));
-    _armDeepLinkCancellation();
+  function resolveManifestThumbnail(manifestUrl, sizeParam) {
+    sizeParam = sizeParam || "!400,400";
+    return fetch(manifestUrl).then(function(response) {
+      return response.json();
+    }).then(function(manifest) {
+      var image = extractManifestImage(manifest);
+      var imageServiceUrl = image.imageServiceUrl;
+      var fallbackImageUrl = image.fallbackImageUrl;
+      if (imageServiceUrl && isLevel0Profile(image.imageServiceProfile)) {
+        imageServiceUrl = imageServiceUrl.replace(/\/$/, "");
+        return fetch(imageServiceUrl + "/info.json").then(function(r) {
+          return r.json();
+        }).then(function(info) {
+          var size = pickThumbnailSize(info.sizes, 400);
+          return size ? imageServiceUrl + "/full/" + size.width + "," + size.height + "/0/default.jpg" : fallbackImageUrl || null;
+        }).catch(function() {
+          return fallbackImageUrl || null;
+        });
+      }
+      if (imageServiceUrl) {
+        imageServiceUrl = imageServiceUrl.replace(/\/$/, "");
+        return imageServiceUrl + "/full/" + sizeParam + "/0/default.jpg";
+      }
+      if (fallbackImageUrl) {
+        return fallbackImageUrl;
+      }
+      var error = new Error("No image found in manifest");
+      error.noImage = true;
+      throw error;
+    });
   }
-  function _scheduleLayerOpen(parsed, targetIndex, delay) {
-    if (parsed.layer === null) return;
-    const stepNumber = state.steps[targetIndex].dataset.step;
-    if (!stepNumber) return;
-    const onTarget = () => state.currentIndex === targetIndex;
-    if (parsed.layer >= 2) {
-      _deepLinkTimers.push(setTimeout(() => {
-        if (onTarget()) openPanel("layer1", stepNumber);
-      }, delay));
-      delay += 200;
-    }
-    _deepLinkTimers.push(setTimeout(() => {
-      if (onTarget()) openPanel("layer" + parsed.layer, stepNumber);
-    }, delay));
-    delay += 200;
-    if (parsed.subType === "g" && parsed.subN !== null) {
-      _scheduleGlossaryClick(parsed, targetIndex, delay);
+  function resolveInfoJsonThumbnail(infoUrl, minWidth) {
+    return fetch(infoUrl).then(function(response) {
+      return response.json();
+    }).then(function(info) {
+      var thumbnailSize = pickThumbnailSize(info.sizes || [], minWidth);
+      if (!thumbnailSize) return null;
+      var baseUrl = info.id || info["@id"];
+      return baseUrl + "/full/" + thumbnailSize.width + "," + thumbnailSize.height + "/0/default.jpg";
+    });
+  }
+
+  // assets/js/telar-story/next-card.js
+  var REST_TOLERANCE2 = 1e-3;
+  var OFF_SCREEN = "translateY(100%)";
+  var _hideTimer = null;
+  var _covered = [];
+  var _framedIn = null;
+  var _card = () => document.querySelector("[data-next-story]");
+  function hasNextCard() {
+    return !state.isEmbed && state.steps.length > 0 && _card() !== null;
+  }
+  function lastPosition() {
+    return state.steps.length - 1 + (hasNextCard() ? 1 : 0);
+  }
+  function _placeCard(fraction) {
+    const card = _card();
+    if (fraction <= 0) {
+      _sendOffScreen(card);
       return;
     }
-    _armDeepLinkCancellation();
+    clearTimeout(_hideTimer);
+    _hideTimer = null;
+    if (card.hidden) {
+      card.inert = !state.nextCardShown;
+      card.style.transform = OFF_SCREEN;
+      card.hidden = false;
+      void card.offsetHeight;
+    }
+    const transform = fraction >= 1 ? "translateY(0)" : `translateY(${(1 - fraction) * 100}%)`;
+    if (card.style.transform !== transform) card.style.transform = transform;
   }
-  var PANEL_CLOSE_WAIT_MS = 400;
-  function _openLayerNumber() {
-    for (let i = state.panelStack.length - 1; i >= 0; i--) {
-      const m = state.panelStack[i].type.match(/^layer(\d+)$/);
-      if (m) return parseInt(m[1], 10);
+  function _sendOffScreen(card) {
+    if (card.hidden || _hideTimer) return;
+    card.style.transform = OFF_SCREEN;
+    _hideTimer = setTimeout(() => {
+      _hideTimer = null;
+      card.hidden = true;
+    }, moveSecondsNow() * 1e3 + 100);
+  }
+  function moveNextCardTo(position) {
+    if (!hasNextCard()) return;
+    const fraction = position - state.steps.length;
+    if (fraction >= 1 - REST_TOLERANCE2) {
+      showNextCard();
+      return;
+    }
+    const scrubbing = document.querySelector(".card-stack")?.classList.contains("is-scrubbing");
+    const passing = fraction > REST_TOLERANCE2;
+    const place = passing && scrubbing ? fraction : 0;
+    if (state.nextCardShown) {
+      hideNextCard(Math.min(Math.floor(position), state.steps.length) - 1, place);
+    } else if (!passing || scrubbing) {
+      _placeCard(place);
+    }
+  }
+  function showNextCard() {
+    if (state.nextCardShown || !hasNextCard()) return;
+    if (state.panelStack.length > 0) closeAllPanels();
+    state.nextCardShown = true;
+    _placeCard(1);
+    const card = _card();
+    card.inert = false;
+    _covered = [...card.parentElement.children].filter((el) => el !== card && !el.inert);
+    _covered.forEach((el) => {
+      el.inert = true;
+    });
+    _framedIn = { w: window.innerWidth, h: window.innerHeight };
+    _stopPlateBehind();
+    document.getElementById("step-counter")?.classList.add("d-none");
+    updateObjectCredits("");
+    loadNextCardImage();
+    _focus(card);
+  }
+  function hideNextCard(target = state.steps.length - 1, fraction = 0) {
+    if (!state.nextCardShown) return;
+    state.nextCardShown = false;
+    _card().inert = true;
+    _placeCard(fraction);
+    _covered.forEach((el) => {
+      el.inert = false;
+    });
+    _covered = [];
+    if (target >= 0) _restoreStep(target);
+    _focus(state.textCards[target] || state.titleCards[target] || document.querySelector(".story-intro"));
+  }
+  function _restoreStep(target) {
+    const plate = _plateBehind();
+    if (plate && state.stepToScene[target] === state.stepToScene[state.steps.length - 1]) {
+      plate.container.classList.add("is-active");
+      if (plate.isReady === void 0) {
+        plate.center();
+      } else if (_framedIn.w !== window.innerWidth || _framedIn.h !== window.innerHeight) {
+        reSnapActiveViewer();
+      }
+    }
+    document.getElementById("step-counter")?.classList.remove("d-none");
+    updateObjectCredits(state.stepsData[target]?.object || "");
+  }
+  function _stopPlateBehind() {
+    const plate = _plateBehind();
+    if (!plate) return;
+    plate.deactivate();
+    if (plate.container.dataset.cardType === "google-drive") {
+      const frame = plate.container.querySelector("iframe.video-iframe");
+      frame?.replaceWith(frame.cloneNode(false));
+    }
+  }
+  function _plateBehind() {
+    return state.viewerPlates[state.stepToScene[state.steps.length - 1]];
+  }
+  function _focus(el) {
+    if (!el || document.querySelector(".modal.show")) return;
+    el.tabIndex = -1;
+    el.addEventListener("blur", () => el.removeAttribute("tabindex"), { once: true });
+    el.focus({ preventScroll: true });
+  }
+  var ARROW_KEYS = /* @__PURE__ */ new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+  function cardControlTookKey(e) {
+    if (!state.nextCardShown) return false;
+    const control = e.target?.closest?.("[data-next-story] a, [data-next-story] button");
+    if (!control) return false;
+    if (ARROW_KEYS.has(e.key)) {
+      e.preventDefault();
+      return true;
+    }
+    if (e.key !== " ") return false;
+    if (control.tagName === "A") {
+      e.preventDefault();
+      if (!e.repeat) control.click();
+    }
+    return true;
+  }
+  var MEDIA_ICONS = {
+    Video: ["video-thumbnail", '<polygon points="6 3 20 12 6 21 6 3"/>'],
+    Audio: ["audio-thumbnail", '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>']
+  };
+  function loadNextCardImage() {
+    if (!hasNextCard()) return;
+    const holder = _card().querySelector(".next-story-image");
+    if (!holder || holder.dataset.requested) return;
+    holder.dataset.requested = "true";
+    const icon = MEDIA_ICONS[holder.dataset.mediaType];
+    if (icon) {
+      holder.innerHTML = `<div class="${icon[0]}"><svg class="media-type-icon" xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon[1]}</svg></div>`;
+      return;
+    }
+    _pictureUrls(holder.dataset).then((urls) => _showPicture(holder, urls)).catch((error) => {
+      console.error("Next-story card: no picture for", holder.dataset.objectId, error);
+      _dropPicture(holder);
+    });
+  }
+  async function _pictureUrls({ objectId, infoJson }) {
+    const object = (window.objectsData || []).find((o) => o.object_id === objectId);
+    if (object?.thumbnail?.trim()) {
+      return [upgradeIIIFThumbnailUrl(object.thumbnail), object.thumbnail];
+    }
+    if (object?.iiif_manifest) {
+      const url = await resolveManifestThumbnail(object.iiif_manifest, "!800,800");
+      return [url, url?.replace("/full/!800,800/", "/full/!400,400/")];
+    }
+    return [await resolveInfoJsonThumbnail(infoJson, 800)];
+  }
+  function _showPicture(holder, urls) {
+    const [url, ...rest] = [...new Set(urls)].filter(Boolean);
+    if (!url) {
+      _dropPicture(holder);
+      return;
+    }
+    const img = document.createElement("img");
+    img.alt = "";
+    img.onload = () => holder.replaceChildren(img);
+    img.onerror = () => _showPicture(holder, rest);
+    img.src = url;
+  }
+  function _dropPicture(holder) {
+    holder.hidden = true;
+    _card().classList.remove("next-story-card--with-image");
+  }
+
+  // assets/js/telar-story/card-pool.js
+  function computeZIndexPlan(steps) {
+    let scene = -1;
+    let scenePos = 0;
+    let currentObjectId = null;
+    let titleCounter = 0;
+    const plateZ = {};
+    const textCardZ = {};
+    for (let i = 0; i < steps.length; i++) {
+      const objectId = steps[i].object || "";
+      const effectiveId = objectId === "" ? "__title_" + titleCounter++ + "__" : objectId;
+      if (effectiveId !== currentObjectId) {
+        scene++;
+        scenePos = 0;
+        currentObjectId = effectiveId;
+      }
+      if (scene === 97) {
+        console.warn("[Telar] Story has more than 98 unique scenes; z-index ranges are clamped at 9800 and panel/UI chrome layering may overlap.");
+      }
+      const rangeBase = Math.min((scene + 1) * 100, 9800);
+      plateZ[i] = rangeBase;
+      textCardZ[i] = rangeBase + 1 + scenePos;
+      scenePos++;
+    }
+    return { plateZ, textCardZ };
+  }
+  function seededRandom(seed) {
+    const n = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+    return n - Math.floor(n);
+  }
+  function getCardMessiness(seed, messinessPercent) {
+    if (messinessPercent === 0) return { rot: 0, offX: 0, offY: 0 };
+    const factor = messinessPercent / 100;
+    const maxRot = 1.2 * factor;
+    const maxOffX = 8 * factor;
+    const maxOffY = 4 * factor;
+    const rot = seededRandom(seed * 3 + 1) * maxRot * 2 - maxRot;
+    const offX = seededRandom(seed * 3 + 2) * maxOffX * 2 - maxOffX;
+    const offY = seededRandom(seed * 3 + 3) * maxOffY * 2 - maxOffY;
+    return { rot, offX, offY };
+  }
+  function _cardScenePosition(card) {
+    return parseInt(card.dataset.runPosition, 10) || 0;
+  }
+  function computeCardTop(viewportH, cardH, scenePosition, peekHeightPx) {
+    const centred = (viewportH - cardH) / 2;
+    return centred + scenePosition * peekHeightPx;
+  }
+  function _buildAriaLabel(objectId, stepAlt, PlateClass) {
+    if (stepAlt) return stepAlt;
+    const obj = state.objectsIndex[objectId] || {};
+    if (obj.alt_text) return obj.alt_text;
+    if (obj.title) return obj.title;
+    if (objectId) return objectId;
+    return PlateClass.ariaFallback;
+  }
+  var _stepsData = [];
+  var _config = { peekHeight: 1, messiness: 20, preloadSteps: 5 };
+  var _zPlan = { viewerPlateZ: {}, textCardZ: {} };
+  var _prefetchedScenes = /* @__PURE__ */ new Set();
+  function _buildSceneMaps(steps) {
+    let scene = -1;
+    let currentObjectId = null;
+    let titleCounter = 0;
+    state.stepToScene = {};
+    state.sceneToObject = {};
+    state.sceneFirstStep = {};
+    for (let i = 0; i < steps.length; i++) {
+      const objectId = steps[i].object || "";
+      const effectiveId = objectId === "" ? "__title_" + titleCounter++ + "__" : objectId;
+      if (effectiveId !== currentObjectId) {
+        scene++;
+        currentObjectId = effectiveId;
+        state.sceneToObject[scene] = objectId;
+        state.sceneFirstStep[scene] = i;
+      }
+      state.stepToScene[i] = scene;
+    }
+    state.totalScenes = scene + 1;
+  }
+  function getSceneIndex(stepIndex) {
+    return state.stepToScene[stepIndex] ?? -1;
+  }
+  function _plateForScene(sceneIndex) {
+    return sceneIndex >= 0 ? state.viewerPlates[sceneIndex] : null;
+  }
+  function _isTitleStep(stepIndex) {
+    if (stepIndex < 0 || stepIndex >= _stepsData.length) return false;
+    return !(_stepsData[stepIndex].object || "");
+  }
+  function _standingPlate(stepIndex) {
+    for (let i = Math.min(stepIndex, _stepsData.length - 1); i >= 0; i--) {
+      const plate = _plateForScene(getSceneIndex(i));
+      if (plate) return plate;
     }
     return null;
   }
-  function _namesIntro(hash, parsed) {
-    if (hash === "" || hash === "#") return true;
-    return parsed !== null && parsed.step < 1;
+  function buildTransform(messiness, baseTranslate) {
+    return `${baseTranslate} rotate(${messiness.rot}deg) translate(${messiness.offX}px, ${messiness.offY}px)`;
   }
-  function _moveToIntroFromFragment() {
-    if (state.currentIndex !== -1 || state.panelStack.length > 0 || isMoveInFlight()) navigateToIntro();
+  function _liftBase(progress) {
+    return progress ? `translateY(${-progress * 100}vh)` : "translateY(0)";
   }
-  function _nameLandedStep(parsed, targetIndex) {
-    if (parsed.step - 1 !== targetIndex) writeHash();
+  function _liftProgress() {
+    const p = state.scrollProgress;
+    return Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 0;
   }
-  function _openGlossaryN() {
-    if (!state.panelStack.some((p) => p.type === "glossary")) return null;
-    const n = parseInt(document.getElementById("panel-glossary")?.dataset.deepLinkN, 10);
-    return Number.isNaN(n) ? -1 : n;
+  function _coveredCardLifts(stepIndex) {
+    const over = stepIndex + 1;
+    if (stepIndex < 0 || over >= _stepsData.length) return false;
+    if (getSceneIndex(stepIndex) === getSceneIndex(over)) return true;
+    return _isTitleStep(over) && !!_plateForScene(getSceneIndex(stepIndex));
   }
-  function _panelsBusy() {
-    if (state.panelStack.length > 0) return true;
-    if (Date.now() - _lastPanelCloseAt < PANEL_CLOSE_WAIT_MS) return true;
-    return !!document.querySelector("#panel-layer1, #panel-layer2, #panel-glossary") && !!document.querySelector(".offcanvas.show, .offcanvas.showing, .offcanvas.hiding");
+  function placeCard(el, base) {
+    const transform = buildTransform(_readCardMessiness(el), base);
+    if (el.style.transform !== transform) el.style.transform = transform;
   }
-  function _openDelayAfterClose() {
-    if (!_panelsBusy()) return 100;
-    _lastPanelCloseAt = Date.now();
-    return PANEL_CLOSE_WAIT_MS;
-  }
-  function _settleOnStep(parsed, targetIndex) {
-    const wantG = parsed.subType === "g" ? parsed.subN : null;
-    const curG = _openGlossaryN();
-    if (_openLayerNumber() !== parsed.layer) {
-      _cancelDeepLinkTimers();
-      const delay = _openDelayAfterClose();
-      closeAllPanels();
-      writeHash();
-      _scheduleLayerOpen(parsed, targetIndex, delay);
-      return;
+  function cardBaseFor(cardIndex, stepIndex, progress = 0) {
+    if (cardIndex > stepIndex + 1) return "translateY(100vh)";
+    if (cardIndex === stepIndex + 1) return `translateY(${(1 - progress) * 100}vh)`;
+    if (cardIndex === stepIndex) {
+      return _liftBase(_coveredCardLifts(cardIndex) ? progress : 0);
     }
-    if (curG === wantG) {
-      _nameLandedStep(parsed, targetIndex);
-      return;
-    }
-    _cancelDeepLinkTimers();
-    if (curG !== null) {
-      closePanel("glossary");
-      _lastPanelCloseAt = Date.now();
-    }
-    writeHash();
-    if (wantG !== null) _scheduleGlossaryClick(parsed, targetIndex, curG !== null ? PANEL_CLOSE_WAIT_MS : 0);
+    return _liftBase(_coveredCardLifts(cardIndex) ? 1 : 0);
   }
-  function handleHashChange() {
-    if (!state.steps.length) return;
-    const hash = window.location.hash;
-    const parsed = parseFragment(hash);
-    if (_namesIntro(hash, parsed)) {
-      _moveToIntroFromFragment();
-      return;
-    }
-    if (!parsed) return;
-    const targetIndex = Math.min(parsed.step - 1, state.steps.length - 1);
-    if (state.currentIndex === targetIndex && !isMoveInFlight()) {
-      _settleOnStep(parsed, targetIndex);
-      return;
-    }
-    const delay = _openDelayAfterClose();
-    navigateToStep(targetIndex + 1);
-    _scheduleLayerOpen(parsed, targetIndex, delay);
+  function _cardStepIndex(el) {
+    const i = parseInt(el.dataset.stepIndex, 10);
+    return Number.isInteger(i) ? i : -1;
   }
-
-  // assets/js/telar-story/move-plan.js
-  function timeMove(from, to) {
-    const seconds = moveSeconds(travelBetween(from - 1, to - 1));
-    setMoveSeconds(seconds);
-    return seconds;
-  }
-  function keyboardTarget(direction, inFlight, position) {
-    const step = direction === "forward" ? 1 : -1;
-    if (inFlight !== null) return inFlight + step;
-    const rounded = Math.round(position);
-    if (Math.abs(position - rounded) < 0.01) return rounded + step;
-    return direction === "forward" ? Math.ceil(position) : Math.floor(position);
-  }
-
-  // assets/js/telar-story/story-input.js
-  function isInsidePanel(node) {
-    return node.closest(".offcanvas") !== null || node.closest("[data-telar-panel]") !== null;
-  }
-  function isStoryInput({ deltaY, event } = {}) {
-    if (!event) return true;
-    if (event.ctrlKey) return false;
-    if (deltaY === 0) return false;
-    const path = event.composedPath();
-    return !path.some((node) => node instanceof HTMLElement && isInsidePanel(node));
-  }
-
-  // assets/js/telar-story/scroll-engine.js
-  var lenis;
-  var snap;
-  var snapRemovers = [];
-  var rafId;
-  var dwellTimer;
-  var dwellHeld;
-  var lastInputAt;
-  var recentSizes;
-  var runStart;
-  var snapRun;
-  var snapRef;
-  var landedAt;
-  var _resetInputHistory = () => {
-    dwellHeld = false;
-    snapRun = null;
-    snapRef = Infinity;
-    lastInputAt = runStart = -Infinity;
-    recentSizes = [];
-  };
-  _resetInputHistory();
-  var scrubEndTimer;
-  var cardStackEl;
-  var totalPositions = 0;
-  var keyboardNavInFlight = false;
-  var navToken = 0;
-  var navSeq = 0;
-  var navTarget = null;
-  var navTargetToken = 0;
-  var scrollDirection = 1;
-  var lastPosition = 0;
-  var moveTarget = null;
-  var moveTargetToken = 0;
-  var buttonMoveToken = 0;
-  var remapping = false;
-  function beginNav() {
-    navToken = ++navSeq;
-    return navToken;
-  }
-  function _recordMoveTarget(token, position) {
-    moveTarget = position;
-    moveTargetToken = token;
-  }
-  function _stepPx() {
-    return state.scrollStepPx || window.innerHeight;
-  }
-  function _stateLanding(token, position) {
-    if (navToken === token) state.scrollPosition = position;
-  }
-  function endNav(token) {
-    if (navToken === token) navToken = 0;
-  }
-  function _clampPosition(position) {
-    return Math.max(0, Math.min(position, totalPositions - 1));
-  }
-  var SCROLL_MOVING_PX = 0.5;
-  var armedAt = 0;
-  var REST_TOLERANCE = 1e-3;
-  var WHEEL_GESTURE_GAP_MS = 200;
-  var RISE_PX = 2;
-  var MAX_HOLD_MS = 3e3;
-  function _endDwell() {
-    const now = performance.now();
-    const wait = Math.min(WHEEL_GESTURE_GAP_MS - (now - lastInputAt), landedAt + MAX_HOLD_MS - now);
-    dwellHeld = runStart === snapRun && wait > 0;
-    dwellTimer = dwellHeld ? setTimeout(_endDwell, wait) : null;
-    if (!dwellTimer && !state.isPanelOpen) lenis.start();
-  }
-  function _beginsGesture(event, now, size) {
-    if (event?.type?.startsWith("touch")) return true;
-    if (runStart === snapRun && !state.isSnapping && size >= snapRef) return true;
-    return now - lastInputAt >= WHEEL_GESTURE_GAP_MS ? !(size < (recentSizes.at(-1) ?? 0)) : size > Math.max(0, ...recentSizes) + RISE_PX;
-  }
-  function _noteInput({ deltaY = 0, event } = {}) {
-    const now = performance.now(), size = Math.abs(deltaY);
-    if (_beginsGesture(event, now, size)) [runStart, recentSizes] = [now, []];
-    [recentSizes, lastInputAt] = [[...recentSizes.slice(-2), size], now];
-    if (dwellHeld && runStart !== snapRun) _clearDwell();
-  }
-  function initScrollEngine(stepCount) {
-    const surface = document.querySelector(".scroll-surface");
-    const cardStack = document.querySelector(".card-stack");
-    if (!surface || !cardStack) {
-      console.error("scroll-engine: .scroll-surface or .card-stack not found in DOM");
-      return;
-    }
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-    if (dwellTimer) {
-      clearTimeout(dwellTimer);
-      dwellTimer = null;
-    }
-    if (scrubEndTimer) {
-      clearTimeout(scrubEndTimer);
-      scrubEndTimer = null;
-    }
-    _resetInputHistory();
-    armedAt = navToken = navTargetToken = moveTargetToken = buttonMoveToken = 0;
-    navTarget = moveTarget = null;
-    remapping = keyboardNavInFlight = false;
-    state.steps = Array.from(document.querySelectorAll(".story-step"));
-    history.scrollRestoration = "manual";
-    totalPositions = stepCount + 1;
-    state.scrollStepPx = window.innerHeight;
-    surface.style.height = `${totalPositions * state.scrollStepPx}px`;
-    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    lenis = new Lenis({
-      lerp: 0.06,
-      // lower = heavier, more contemplative feel
-      smoothWheel: !prefersReduced,
-      wheelMultiplier: 0.5,
-      // scroll sensitivity
-      autoRaf: false,
-      // we drive the rAF loop manually
-      prevent: isInsidePanel
-      // let wheel events pass through inside open panels
-    });
-    snap = new Snap(lenis, {
-      type: "lock",
-      velocityThreshold: 0.5,
-      debounce: 150,
-      distanceThreshold: "20%",
-      lerp: 0.08,
-      onSnapStart: () => {
-        state.isSnapping = true;
-        [snapRun, snapRef] = [runStart, recentSizes.at(-1) ?? Infinity];
-      },
-      onSnapComplete: () => {
-        state.isSnapping = false;
-        const layoutStale = remapping || window.innerHeight !== _stepPx();
-        const finalPosition = layoutStale && Number.isInteger(snap.currentSnapIndex) ? snap.currentSnapIndex : lenis.animatedScroll / _stepPx();
-        updateScrollPosition(finalPosition);
-        writeHash();
-        lenis.stop();
-        landedAt = performance.now();
-        dwellTimer = setTimeout(_endDwell, moveSecondsNow() * 1e3);
-      }
-    });
-    registerSnapPoints(totalPositions);
-    cardStackEl = cardStack;
-    lenis.on("virtual-scroll", (payload) => {
-      const readerInput = isStoryInput(payload);
-      if (readerInput) _noteInput(payload);
-      cardStack.classList.add("is-scrubbing");
-      if (readerInput && !(payload?.event && (lenis.isStopped || lenis.isLocked))) {
-        navTarget = null;
-        keyboardNavInFlight = false;
-        navToken = 0;
-        buttonMoveToken = 0;
-        setMoveSeconds(moveSeconds(0));
-      }
-      armScrubEnd();
-    });
-    lenis.on("scroll", (l) => {
-      if (remapping || window.innerHeight !== _stepPx()) return;
-      const position = l.animatedScroll / _stepPx();
-      if (position !== lastPosition) {
-        scrollDirection = position > lastPosition ? 1 : -1;
-        lastPosition = position;
-      }
-      updateScrollPosition(position);
-      if (!navToken && Math.abs(l.animatedScroll - armedAt) >= SCROLL_MOVING_PX) {
-        armedAt = l.animatedScroll;
-        armScrubEnd();
-      }
-    });
-    rafId = requestAnimationFrame(function raf(time) {
-      lenis.raf(time);
-      rafId = requestAnimationFrame(raf);
-    });
-    onViewportResize(({ viewport }) => {
-      if (viewport.h === _stepPx()) {
-        surface.style.height = `${totalPositions * viewport.h}px`;
-        lenis.resize();
-        registerSnapPoints(totalPositions);
-        return;
-      }
-      _remapToHeight(surface, viewport.h);
-    });
-    state.lenis = lenis;
-    state.snap = snap;
-    initKeyboardNavigation();
-    initializeLoadingShimmer();
-  }
-  function armScrubEnd() {
-    clearTimeout(scrubEndTimer);
-    scrubEndTimer = setTimeout(endScrub, 100);
-  }
-  function endScrub({ carry = true, settle = true } = {}) {
-    clearTimeout(scrubEndTimer);
-    scrubEndTimer = null;
-    if (!cardStackEl) return;
-    cardStackEl.classList.remove("is-scrubbing");
-    if (!lenis) return;
-    const position = lenis.animatedScroll / _stepPx();
-    if (settle) settleCards(position);
-    if (carry) carryToNearestStep(position);
-  }
-  function carryToNearestStep(position) {
-    if (navToken || state.isSnapping) return;
-    const target = scrollDirection < 0 ? Math.floor(position) : Math.ceil(position);
-    if (Math.abs(position - target) < REST_TOLERANCE) return;
-    if (target < 0 || target >= totalPositions) return;
-    const nearest = target;
-    const token = beginNav();
-    _recordMoveTarget(token, nearest);
-    const seconds = timeMove(position, nearest);
-    lenis.scrollTo(nearest * _stepPx(), {
-      duration: seconds,
-      easing: (t) => 1 - Math.pow(1 - t, 3),
-      // ease-out cubic
-      onComplete: () => {
-        _stateLanding(token, nearest);
-        endNav(token);
-        writeHash();
-      }
-    });
-  }
-  function _positionToKeep() {
-    const px = _stepPx();
-    let position = state.scrollPosition;
-    let moving = false;
-    if (lenis.isScrolling === "smooth") {
-      moving = true;
-      if (navToken && moveTargetToken === navToken && moveTarget !== null) {
-        position = moveTarget;
-      } else if (state.isSnapping && Number.isInteger(snap.currentSnapIndex)) {
-        position = snap.currentSnapIndex;
-      } else {
-        position = lenis.targetScroll / px;
-      }
-    }
-    const rounded = Math.round(position);
-    if (Math.abs(position - rounded) < REST_TOLERANCE) position = rounded;
-    return { position: _clampPosition(position), moving };
-  }
-  function _remapToHeight(surface, height) {
-    const { position, moving } = _positionToKeep();
-    const enteredFrom = state.currentIndex;
-    remapping = true;
-    if (moving && !lenis.isStopped) {
-      lenis.stop();
-      lenis.start();
-    }
-    state.scrollStepPx = height;
-    surface.style.height = `${totalPositions * height}px`;
-    lenis.resize();
-    lenis.scrollTo(position * height, { immediate: true, force: true });
-    remapping = false;
-    registerSnapPoints(totalPositions);
-    if (moving) {
-      navToken = 0;
-      navTarget = null;
-      navTargetToken = 0;
-      buttonMoveToken = 0;
-      keyboardNavInFlight = false;
-      state.isSnapping = false;
-      if (Number.isInteger(position)) snap.currentSnapIndex = position;
-    }
-    lastPosition = position;
-    updateScrollPosition(position);
-    armScrubEnd();
-    if (moving || state.currentIndex !== enteredFrom) writeHash();
-  }
-  function registerSnapPoints(count) {
-    snapRemovers.forEach((fn) => fn());
-    snapRemovers = [];
-    for (let i = 0; i < count; i++) {
-      snapRemovers.push(snap.add(i * _stepPx()));
-    }
-  }
-  function advanceToStep(targetIndex) {
-    if (targetIndex < -1 || targetIndex >= state.steps.length) return false;
-    const lenisInstance = state.lenis || lenis;
-    if (!lenisInstance) return false;
-    _clearDwell();
-    if (lenisInstance.isStopped || lenisInstance.isLocked) return false;
-    const token = beginNav();
-    buttonMoveToken = token;
-    keyboardNavInFlight = false;
-    navTarget = null;
-    _recordMoveTarget(token, targetIndex + 1);
-    const seconds = timeMove(lenisInstance.animatedScroll / _stepPx(), targetIndex + 1);
-    endScrub({ carry: false });
-    const targetPx = (targetIndex + 1) * _stepPx();
-    _endMoveHeldAt(lenisInstance, targetPx);
-    lenisInstance.scrollTo(targetPx, {
-      duration: seconds,
-      easing: (t) => 1 - Math.pow(1 - t, 3),
-      // ease-out cubic
-      onComplete: () => {
-        _stateLanding(token, targetIndex + 1);
-        if (buttonMoveToken === token) buttonMoveToken = 0;
-        endNav(token);
-        followEngine(state.currentIndex);
-        writeHash();
-      }
-    });
-    return true;
-  }
-  function buttonHeading() {
-    const ownMove = navToken && (navToken === buttonMoveToken || navToken === navTargetToken);
-    if (ownMove && moveTargetToken === navToken && moveTarget !== null) return moveTarget - 1;
-    return state.currentIndex;
-  }
-  function _endMoveHeldAt(lenisInstance, px) {
-    if (px !== lenisInstance.targetScroll || lenisInstance.isScrolling !== "smooth") return;
-    keyboardNavInFlight = false;
-    lenisInstance.stop();
-    lenisInstance.start();
-  }
-  function jumpScrollTo(px) {
-    standDownMoves();
-    _endMoveHeldAt(state.lenis, px);
-    state.lenis.scrollTo(px, { immediate: true, force: true });
-  }
-  function isMoveInFlight() {
-    return navToken !== 0 || keyboardNavInFlight || state.isSnapping === true;
-  }
-  function standDownMoves() {
-    navToken = 0;
-    navTarget = null;
-    navTargetToken = 0;
-    moveTarget = null;
-    moveTargetToken = 0;
-    buttonMoveToken = 0;
-    keyboardNavInFlight = false;
-    state.isSnapping = false;
-  }
-  function _clearDwell() {
-    dwellHeld = false;
-    if (dwellTimer) {
-      clearTimeout(dwellTimer);
-      dwellTimer = null;
-      if (!state.isPanelOpen) lenis.start();
-    }
-  }
-  function _activateKeyboardTarget(target, direction) {
-    const targetStep = target - 1;
-    if (targetStep >= 0 && targetStep !== state.currentIndex) {
-      _enterStep(targetStep, direction);
-    } else if (targetStep < 0 && state.currentIndex >= 0) {
-      _enterStep(-1, "backward");
-    }
-  }
-  function _enterStep(stepIndex, direction) {
-    if (stepIndex < 0) {
-      goToStep(-1, "backward");
-    } else {
-      state.scrollDriven = true;
-      activateCard(stepIndex, direction);
-      state.scrollDriven = false;
-      state.currentIndex = stepIndex;
-      updateViewerInfo(stepIndex);
-      if (state.onStepChange) state.onStepChange(stepIndex);
-    }
-    followEngine(stepIndex);
-  }
-  function keyboardNav(direction) {
-    if (!lenis) return;
-    const inFlight = navTargetToken === navToken ? navTarget : null;
-    if (inFlight !== null && _clampPosition(inFlight + (direction === "forward" ? 1 : -1)) === inFlight) {
-      return;
-    }
-    const token = beginNav();
-    navTargetToken = token;
-    endScrub({ carry: false, settle: false });
-    _clearDwell();
-    const vh = _stepPx();
-    const position = lenis.animatedScroll / vh;
-    const isExact = Math.abs(position - Math.round(position)) < 0.01;
-    const rounded = Math.round(position);
-    const target = _clampPosition(keyboardTarget(direction, inFlight, position));
-    if (inFlight === null && target === rounded && isExact) {
-      endNav(token);
-      return;
-    }
-    navTarget = target;
-    _recordMoveTarget(token, target);
-    const seconds = timeMove(position, target);
-    settleCards(target);
-    snap.currentSnapIndex = target;
-    _activateKeyboardTarget(target, direction);
-    keyboardNavInFlight = true;
-    _endMoveHeldAt(lenis, target * vh);
-    lenis.scrollTo(target * vh, {
-      force: true,
-      duration: seconds,
-      easing: (t) => 1 - Math.pow(1 - t, 3),
-      // ease-out cubic
-      onComplete: () => {
-        _stateLanding(token, target);
-        if (navToken === token) {
-          keyboardNavInFlight = false;
-          navTarget = null;
-        }
-        endNav(token);
-        writeHash();
-      }
-    });
-  }
-  function getScrollEngineState() {
+  function _readCardMessiness(el) {
     return {
-      lenis,
-      snap,
-      position: state.scrollPosition,
-      progress: state.scrollProgress
+      rot: parseFloat(el.dataset.messinessRot || 0),
+      offX: parseFloat(el.dataset.messinessOffX || 0),
+      offY: parseFloat(el.dataset.messinessOffY || 0)
     };
   }
-  function updateScrollPosition(position) {
-    const contentPos = position - 1;
-    const maxContent = state.steps.length - 1;
-    state.scrollPosition = position;
-    if (position < 1) {
-      state.scrollProgress = 0;
-      if (state.currentIndex >= 0 && !keyboardNavInFlight) {
-        _enterStep(-1, "backward");
+  var SIDE_CARD_VIEWPORT_FRACTION = 0.8;
+  function _sizeCardToContent(card, viewportH, scenePos, peekHeight, bandGeo = null) {
+    card.style.height = "";
+    if (bandGeo) card.style.maxHeight = `${bandGeo.ceiling}px`;
+    else card.style.removeProperty("max-height");
+    const cardH = card.offsetHeight;
+    const topPx = bandGeo ? sideCardTop({ H: viewportH, cardH, scenePos, peek: peekHeight, band: bandGeo.band, pad: bandGeo.pad }) : computeCardTop(viewportH, cardH, scenePos, peekHeight);
+    card.style.setProperty("top", `${topPx}px`, "important");
+  }
+  function _recomputeCardGeometry(viewportW, viewportH, changed = null) {
+    timeGeometryPass(() => _geometryPass(viewportW, viewportH, changed));
+  }
+  function _geometryPass(viewportW, viewportH, changed) {
+    const peekHeight = _config.peekHeight;
+    const phoneHeightSideCard = isPhoneHeightSideCard();
+    const horizontal = getLayoutMode() !== "vertical";
+    publishSideCardWidth(viewportW, viewportH, horizontal);
+    const cards = document.querySelectorAll(".text-card");
+    const side = horizontal ? fitSideCards(changed || cards, {
+      W: viewportW,
+      H: viewportH,
+      peek: peekHeight,
+      fraction: SIDE_CARD_VIEWPORT_FRACTION,
+      activeIndex: state.currentIndex
+    }) : null;
+    const phoneBand = _phoneBandFor(phoneHeightSideCard, viewportW, viewportH);
+    if (!horizontal) {
+      for (const card of cards) {
+        _fitCardByLayout(card, viewportH, peekHeight, phoneHeightSideCard, phoneBand);
       }
-      if (!keyboardNavInFlight) settleCards(position);
-      return;
     }
-    const clamped = Math.min(maxContent, contentPos);
-    const stepIndex = Math.floor(clamped);
-    const progress = clamped - stepIndex;
-    state.scrollProgress = progress;
-    if (!keyboardNavInFlight || progress >= 1e-3) setCardProgress(stepIndex, progress);
-    lerpIiifPosition(stepIndex, progress, state.stepsData);
-    if (stepIndex !== state.currentIndex && !keyboardNavInFlight) {
-      _enterStep(stepIndex, stepIndex > state.currentIndex ? "forward" : "backward");
-    }
+    _arrangeMediaScenes(cards, viewportW, viewportH, horizontal, side);
   }
-
-  // assets/js/telar-story/navigation.js
-  function initKeyboardNavigation() {
-    document.addEventListener("keydown", handleKeyboard);
+  function _phoneBandFor(eligible, viewportW, viewportH) {
+    return eligible && getLayoutMode() === "vertical" && viewportW > viewportH ? sideCardBand({ W: viewportW, H: viewportH, fraction: SIDE_CARD_VIEWPORT_FRACTION }) : null;
   }
-  function goToStep(newIndex, direction = "forward") {
-    if (newIndex < -1 || newIndex >= state.steps.length) return;
-    state.currentIndex = newIndex;
-    if (newIndex === -1) {
-      _restoreIntro();
-      return;
-    }
-    activateCard(newIndex, direction);
-    updateViewerInfo(newIndex);
-    if (state.onStepChange) state.onStepChange(newIndex);
-  }
-  function _restoreIntro() {
-    _showIntroCard();
-    _sendFirstTextCardOffScreen();
-    releaseTitleCardsForIntro();
-    _sendPlateOffScreen(state.viewerPlates?.[window.storyData?.firstObject]);
-    state.currentObjectScene = { objectId: null, scenePosition: 0 };
-    _hideStepChrome();
-    if (state.onStepChange) state.onStepChange(-1);
-  }
-  function _showIntroCard() {
-    const intro = document.querySelector(".story-intro");
-    if (!intro) return;
-    intro.style.transition = "transform var(--card-motion-duration) var(--card-motion-easing)";
-    intro.style.transform = "translateY(0)";
-  }
-  function _sendFirstTextCardOffScreen() {
-    const firstCard = state.textCards?.[0];
-    if (!firstCard) return;
-    firstCard.classList.remove("is-active", "is-stacked");
-    const rot = parseFloat(firstCard.dataset.messinessRot || 0);
-    const offX = parseFloat(firstCard.dataset.messinessOffX || 0);
-    const offY = parseFloat(firstCard.dataset.messinessOffY || 0);
-    firstCard.style.transform = `translateY(100vh) rotate(${rot}deg) translate(${offX}px, ${offY}px)`;
-  }
-  function _sendPlateOffScreen(plate) {
-    if (!plate) return;
-    plate.container.style.transform = "translateY(100%)";
-    plate.container.classList.remove("is-active");
-  }
-  function _hideStepChrome() {
-    updateViewerInfo(-1);
-    const creditBadge = document.getElementById("object-credits-badge");
-    if (creditBadge) creditBadge.classList.add("d-none");
-  }
-  function recordButtonStep(index2) {
-    if (state.lenis) return;
-    state.currentIndex = index2;
-    if (state.onStepChange) state.onStepChange(index2);
-  }
-  function jumpButtonsTo(index2) {
-    state.currentButtonStep = index2;
-    state.buttonInIntro = false;
-    state.steps.forEach((step, i) => step.classList.toggle("mobile-active", i === index2));
-    updateButtonNavStates();
-    recordButtonStep(index2);
-  }
-  function putButtonsOnIntro() {
-    if (!state.buttonNavButtons) return;
-    state.buttonInIntro = true;
-    state.currentButtonStep = 0;
-    state.steps.forEach((step, i) => step.classList.toggle("mobile-active", i === 0));
-    updateButtonNavStates();
-  }
-  function followEngine(index2) {
-    if (!state.buttonNavButtons) return;
-    if (index2 < 0) {
-      putButtonsOnIntro();
+  function _fitCardByLayout(card, viewportH, peekHeight, phoneHeightSideCard, phoneBand) {
+    const scenePos = parseInt(card.dataset.runPosition, 10) || 0;
+    if (phoneHeightSideCard) {
+      _sizeCardToContent(card, viewportH, scenePos, peekHeight, phoneBand);
     } else {
-      jumpButtonsTo(index2);
+      card.style.removeProperty("top");
+      card.style.removeProperty("max-height");
+      card.style.height = `${viewportH * SIDE_CARD_VIEWPORT_FRACTION}px`;
     }
   }
-  function createNavigationButtons() {
-    if (document.querySelector(".mobile-nav")) {
-      console.warn("Navigation buttons already exist, skipping creation");
-      return null;
+  function _arrangeMediaScenes(cards, viewportW, viewportH, contentSized, side) {
+    const cardsByScene = {};
+    for (const card of cards) {
+      const scene = getSceneIndex(parseInt(card.dataset.stepIndex, 10));
+      (cardsByScene[scene] ||= []).push(card);
     }
-    const navContainer = document.createElement("div");
-    navContainer.className = "mobile-nav";
-    const prevButton = document.createElement("button");
-    prevButton.className = "mobile-prev";
-    prevButton.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" height="32" viewBox="0 -960 960 960" width="32" fill="currentColor"><path d="M440-160v-487L216-423l-56-57 320-320 320 320-56 57-224-224v487h-80Z"/></svg>';
-    prevButton.setAttribute("aria-label", "Previous step");
-    const nextButton = document.createElement("button");
-    nextButton.className = "mobile-next";
-    nextButton.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" height="32" viewBox="0 -960 960 960" width="32" fill="currentColor"><path d="M440-800v487L216-537l-56 57 320 320 320-320-56-57-224 224v-487h-80Z"/></svg>';
-    nextButton.setAttribute("aria-label", "Next step");
-    navContainer.appendChild(prevButton);
-    navContainer.appendChild(nextButton);
-    document.body.appendChild(navContainer);
-    return { container: navContainer, prev: prevButton, next: nextButton };
+    const besideTop = side?.topOf;
+    const topBand = measureTopBand(viewportW, viewportH);
+    for (const [scene, plate] of Object.entries(state.viewerPlates)) {
+      if (!(plate instanceof MediaPlate)) continue;
+      arrangeMediaScene(plate.container, cardsByScene[scene] || [], {
+        W: viewportW,
+        H: viewportH,
+        eligible: contentSized,
+        besideTop,
+        topBand
+      });
+      plate.resize();
+    }
   }
-  function initializeButtonNavigation() {
-    document.documentElement.dataset.navigation = "buttons";
-    state.steps = Array.from(document.querySelectorAll(".story-step"));
-    initializeLoadingShimmer();
-    state.steps.forEach((step) => {
-      step.classList.remove("mobile-active");
+  function _detectStepCardType(objectId, step, audioObjects) {
+    const objectData = state.objectsIndex[objectId] || {};
+    const audioExt = audioObjects[objectId];
+    return detectCardType({
+      objectId,
+      cardType: step.cardType,
+      source_url: objectData.source_url || objectData.iiif_manifest || "",
+      file_path: audioExt ? `objects/${objectId}.${audioExt}` : ""
     });
-    if (state.steps.length > 0) {
-      state.steps[0].classList.add("mobile-active");
-      state.currentButtonStep = 0;
-    }
-    state.buttonInIntro = !!document.querySelector(".story-intro");
-    const buttons = createNavigationButtons();
-    if (!buttons) return;
-    state.buttonNavButtons = { prev: buttons.prev, next: buttons.next };
-    buttons.prev.addEventListener("click", goToPreviousButtonStep);
-    buttons.next.addEventListener("click", goToNextButtonStep);
-    updateButtonNavStates();
-    initKeyboardNavigation();
   }
-  function goToNextButtonStep() {
-    if (state.lenis) {
-      _moveThroughEngine(buttonHeading() + 1);
-      return;
-    }
-    if (state.buttonInIntro) {
-      _dismissButtonIntro();
-      return;
-    }
-    if (state.currentButtonStep >= state.steps.length - 1) {
-      return;
-    }
-    goToButtonStep(state.currentButtonStep + 1);
+  var _PLATE_TYPES = {
+    "youtube": VideoPlate,
+    "vimeo": VideoPlate,
+    "google-drive": VideoPlate,
+    "audio": AudioPlate
+  };
+  function _plateClassFor(cardType) {
+    return _PLATE_TYPES[cardType] || IiifPlate;
   }
-  function goToPreviousButtonStep() {
-    if (state.lenis) {
-      _moveThroughEngine(buttonHeading() - 1);
-      return;
-    }
-    if (state.buttonInIntro) {
-      return;
-    }
-    if (state.currentButtonStep === 0) {
-      _restoreButtonIntro();
-      return;
-    }
-    goToButtonStep(state.currentButtonStep - 1);
+  function _markMediaPlate(plate, cardType, firstStep) {
+    if (!_PLATE_TYPES[cardType]) return;
+    if (firstStep.clip_start) plate.dataset.clipStart = firstStep.clip_start;
+    if (firstStep.clip_end) plate.dataset.clipEnd = firstStep.clip_end;
+    if (firstStep.loop) plate.dataset.loop = firstStep.loop;
   }
-  function _restoreButtonIntro() {
-    if (state.buttonNavCooldown) return;
-    state.buttonNavCooldown = true;
-    setTimeout(() => {
-      state.buttonNavCooldown = false;
-    }, BUTTON_NAV_COOLDOWN);
-    setMoveSeconds(moveSeconds(0));
-    _showIntroCard();
-    _sendFirstTextCardOffScreen();
-    _sendPlateOffScreen(state.viewerPlates[0]);
-    state.currentObjectScene = { objectId: null, scenePosition: 0 };
-    _hideStepChrome();
-    putButtonsOnIntro();
-    recordButtonStep(-1);
-    writeHash();
-  }
-  function _dismissButtonIntro() {
-    if (state.buttonNavCooldown) return;
-    state.buttonNavCooldown = true;
-    setTimeout(() => {
-      state.buttonNavCooldown = false;
-    }, BUTTON_NAV_COOLDOWN);
-    state.buttonInIntro = false;
-    setMoveSeconds(moveSeconds(0));
-    const intro = document.querySelector(".story-intro");
-    if (intro) {
-      intro.style.transition = "transform var(--card-motion-duration) var(--card-motion-easing)";
-      intro.style.transform = "translateY(-100%)";
-    }
-    state.currentButtonStep = 0;
-    activateCard(0, "forward");
-    updateViewerInfo(0);
-    updateButtonNavStates();
-    recordButtonStep(0);
-    writeHash();
-  }
-  function _moveThroughEngine(newIndex) {
-    if (newIndex < -1 || newIndex >= state.steps.length) return;
-    if (state.buttonNavCooldown) return;
-    if (!advanceToStep(newIndex)) return;
-    state.buttonNavCooldown = true;
-    setTimeout(() => {
-      state.buttonNavCooldown = false;
-    }, BUTTON_NAV_COOLDOWN);
-    if (newIndex >= 0) {
-      const plate = state.viewerPlates[state.stepToScene[newIndex]];
-      if (!plate || !plate.isReady) showViewerSkeletonState();
+  function _createViewerPlates(steps, cardStack, audioObjects) {
+    for (let sceneIdx = 0; sceneIdx < state.totalScenes; sceneIdx++) {
+      const firstStepIdx = state.sceneFirstStep[sceneIdx];
+      const objectId = state.sceneToObject[sceneIdx];
+      if (!objectId) continue;
+      const firstStep = steps[firstStepIdx];
+      const sceneCardType = _detectStepCardType(objectId, firstStep, audioObjects);
+      const plate = document.createElement("div");
+      plate.className = "viewer-plate";
+      plate.dataset.object = objectId;
+      plate.dataset.scene = String(sceneIdx);
+      plate.dataset.cardType = sceneCardType;
+      plate.style.zIndex = _zPlan.plateZ[firstStepIdx];
+      plate.setAttribute("role", "img");
+      plate.setAttribute(
+        "aria-label",
+        _buildAriaLabel(objectId, firstStep.alt_text, _plateClassFor(sceneCardType))
+      );
+      plate.style.transform = "translateY(100%)";
+      _markMediaPlate(plate, sceneCardType, firstStep);
+      cardStack.appendChild(plate);
+      if (_PLATE_TYPES[sceneCardType]) {
+        plate.addEventListener("telar:media-aspect", () => {
+          _recomputeCardGeometry(window.innerWidth, window.innerHeight);
+        });
+      }
+      const PlateClass = _plateClassFor(sceneCardType);
+      state.viewerPlates[sceneIdx] = new PlateClass(
+        plate,
+        objectId,
+        sceneIdx,
+        _zPlan.plateZ[firstStepIdx],
+        firstStep
+      );
     }
   }
-  function goToButtonStep(newIndex) {
-    if (newIndex < 0 || newIndex >= state.steps.length) {
-      return;
+  function _createTextCards(steps, cardStack, audioObjects, messinessPercent) {
+    const nextScenePosition = {};
+    for (let stepIdx = 0; stepIdx < steps.length; stepIdx++) {
+      const step = steps[stepIdx];
+      const objectId = step.object || "";
+      if (!objectId) {
+        const zIndex2 = _zPlan.textCardZ[stepIdx];
+        const titleCard = document.createElement("div");
+        titleCard.className = "title-card";
+        titleCard.dataset.stepIndex = String(stepIdx);
+        titleCard.dataset.cardType = "title";
+        titleCard.style.zIndex = zIndex2;
+        titleCard.style.transform = "translateY(100vh)";
+        titleCard.innerHTML = _buildTitleCardContent(step);
+        cardStack.appendChild(titleCard);
+        state.titleCards[stepIdx] = titleCard;
+        continue;
+      }
+      const objectIndex = getSceneIndex(stepIdx);
+      if (!Object.hasOwn(nextScenePosition, objectIndex)) {
+        nextScenePosition[objectIndex] = 0;
+      }
+      const scenePos = nextScenePosition[objectIndex];
+      nextScenePosition[objectIndex]++;
+      const zIndex = _zPlan.textCardZ[stepIdx];
+      const messiness = getCardMessiness(stepIdx, messinessPercent);
+      const card = document.createElement("div");
+      card.className = "text-card";
+      card.dataset.stepIndex = stepIdx;
+      card.dataset.object = objectId;
+      card.dataset.runPosition = scenePos;
+      card.style.zIndex = zIndex;
+      card.style.transform = buildTransform(messiness, "translateY(100vh)");
+      card.dataset.messinessRot = messiness.rot;
+      card.dataset.messinessOffX = messiness.offX;
+      card.dataset.messinessOffY = messiness.offY;
+      const hiddenStep = document.querySelector(`.step-data .story-step[data-step="${step.step}"]`);
+      if (hiddenStep) {
+        const content = hiddenStep.querySelector(".step-content");
+        if (content) {
+          card.appendChild(content.cloneNode(true));
+        } else {
+          card.innerHTML = buildTextCardContent(step);
+        }
+      } else {
+        card.innerHTML = buildTextCardContent(step);
+      }
+      cardStack.appendChild(card);
+      state.textCards[stepIdx] = card;
     }
-    if (state.buttonNavCooldown) {
-      return;
+  }
+  function _resolveCardConfig(config) {
+    return {
+      peekHeight: config?.peekHeight ?? 1,
+      messiness: config?.messiness ?? 20,
+      preloadSteps: state.config.preloadSteps || 5
+    };
+  }
+  function _preloadFirstScenePlate(steps) {
+    if (steps.length === 0) return;
+    const firstStep = steps[0];
+    const firstObjectId = firstStep.object || "";
+    const plate = state.viewerPlates[0];
+    if (!firstObjectId || !plate) return;
+    plate.load(firstStep);
+    _evictBeyondPoolCap(0);
+  }
+  var _stopGeometryWatch = null;
+  function _teardownGeometryWatch() {
+    _stopGeometryWatch?.();
+    _stopGeometryWatch = null;
+  }
+  function initCardPool(storyData, config) {
+    const cardStack = document.querySelector(".card-stack");
+    if (!cardStack) return;
+    _teardownGeometryWatch();
+    const steps = (storyData?.steps || []).filter((s) => !s._metadata);
+    _stepsData = steps;
+    state.stepsData = steps;
+    _config = _resolveCardConfig(config);
+    _zPlan = computeZIndexPlan(steps);
+    _buildSceneMaps(steps);
+    state.titleCards = {};
+    state.activeTitleCardIndex = null;
+    const audioObjects = window.audioObjects || {};
+    _createViewerPlates(steps, cardStack, audioObjects);
+    _createTextCards(steps, cardStack, audioObjects, _config.messiness);
+    _preloadFirstScenePlate(steps);
+    const stopResize = onViewportResize(({ viewport }) => {
+      _recomputeCardGeometry(viewport.w, viewport.h);
+      const activeCard = document.querySelector(".text-card.is-active");
+      state.cardOverlayRect = activeCard ? activeCard.getBoundingClientRect() : null;
+      reSnapActiveViewer();
+    });
+    const stopLayout = onLayoutChange(({ viewport }) => {
+      _recomputeCardGeometry(viewport.w, viewport.h);
+    });
+    _recomputeCardGeometry(window.innerWidth, window.innerHeight);
+    const stopWatch = watchCardContent(Object.values(state.textCards), (changed) => {
+      _recomputeCardGeometry(window.innerWidth, window.innerHeight, changed);
+    });
+    _stopGeometryWatch = () => {
+      stopResize();
+      stopLayout();
+      stopWatch();
+    };
+    setMoveSeconds(moveSeconds(0), cardStack);
+  }
+  function buildTextCardContent(step) {
+    const question = escapeHtml(step.question || "");
+    const answer = step.answer || "";
+    const hasLayer1 = step.layer1_button && step.layer1_button.trim();
+    const hasLayer2 = step.layer2_button && step.layer2_button.trim();
+    let layerButtons = "";
+    if (hasLayer1) {
+      layerButtons += `<button class="panel-trigger" data-panel="layer1" data-step="${step.step}">${escapeHtml(step.layer1_button)}</button>`;
     }
-    const plate = state.viewerPlates[state.stepToScene[newIndex]];
-    if (!plate || !plate.isReady) {
-      showViewerSkeletonState();
+    if (hasLayer2) {
+      layerButtons += `<button class="panel-trigger" data-panel="layer2" data-step="${step.step}">${escapeHtml(step.layer2_button)}</button>`;
     }
-    state.buttonNavCooldown = true;
-    setTimeout(() => {
-      state.buttonNavCooldown = false;
-    }, BUTTON_NAV_COOLDOWN);
-    const direction = newIndex > state.currentButtonStep ? "forward" : "backward";
-    const travel = travelBetween(state.currentButtonStep, newIndex);
-    state.steps[state.currentButtonStep].classList.remove("mobile-active");
-    state.steps[newIndex].classList.add("mobile-active");
-    state.currentButtonStep = newIndex;
-    updateButtonNavStates();
-    setMoveSeconds(moveSeconds(travel));
-    activateCard(newIndex, direction);
-    updateViewerInfo(newIndex);
-    recordButtonStep(newIndex);
-    writeHash();
+    return `
+    <div class="step-question">${question}</div>
+    <div class="step-answer${step.answer_long ? " step-answer--long" : ""}">${answer}</div>
+    ${layerButtons ? `<div class="step-actions">${layerButtons}</div>` : ""}
+  `;
   }
-  function updateButtonNavStates() {
-    if (!state.buttonNavButtons) return;
-    state.buttonNavButtons.prev.disabled = !!state.buttonInIntro;
-    state.buttonNavButtons.next.disabled = state.currentButtonStep === state.steps.length - 1;
+  function _buildTitleCardContent(step) {
+    const heading = escapeHtml(step.question || "");
+    const body = step.answer || "";
+    return `
+    <div class="title-card-inner">
+      <h2 class="title-card-heading">${heading}</h2>
+      ${body ? '<div class="title-card-body">' + body + "</div>" : ""}
+    </div>
+  `;
   }
-  var KEY_ACTIONS = /* @__PURE__ */ new Map([
-    ["ArrowDown", (e) => _stepKey(e, "forward")],
-    ["PageDown", (e) => _stepKey(e, "forward")],
-    ["ArrowUp", (e) => _stepKey(e, "backward")],
-    ["PageUp", (e) => _stepKey(e, "backward")],
-    ["ArrowRight", (e) => _rightKey(e)],
-    ["ArrowLeft", (e) => _leftKey(e)],
-    ["Escape", (e) => _escapeKey(e)],
-    [" ", (e) => _spaceKey(e)],
-    ["Home", (e) => _edgeKey(e, "start")],
-    ["End", (e) => _edgeKey(e, "end")]
-  ]);
-  var REPEAT_CANCELLED_KEYS = /* @__PURE__ */ new Set([
-    "ArrowDown",
-    "PageDown",
-    "ArrowUp",
-    "PageUp",
-    "Home",
-    "End",
-    " "
-  ]);
-  function handleKeyboard(e) {
-    if (e.repeat && !state.isPanelOpen) {
-      _repeatKey(e);
-      return;
-    }
-    KEY_ACTIONS.get(e.key)?.(e);
+  function _retargetPlateForStep(plate, objectId, step, stepIndex) {
+    plate?.goToStep(step);
   }
-  function _repeatKey(e) {
-    if (_isInOpenDialog(e)) return;
-    if (e.key === " " && _isSpaceControl(e)) return;
-    if (REPEAT_CANCELLED_KEYS.has(e.key)) e.preventDefault();
-  }
-  function _stepKey(e, direction) {
-    if (_isInOpenDialog(e)) return;
-    if (_panelTookScroll(direction === "forward" ? 40 : -40)) return;
-    e.preventDefault();
-    _navigateStep(direction);
-  }
-  function _rightKey(e) {
-    if (_isInOpenDialog(e)) return;
-    e.preventDefault();
-    _openNextLayer();
-  }
-  function _leftKey(e) {
-    if (_isInOpenDialog(e)) return;
-    e.preventDefault();
-    _closeTopmostPanel(e);
-  }
-  function _escapeKey(e) {
-    if (_isInOpenDialog(e)) return;
-    _closeTopmostPanel(e);
-  }
-  var SPACE_CONTROLS = 'button, summary, [role="button"], input, select, textarea, [contenteditable]:not([contenteditable="false"])';
-  function _isSpaceControl(e) {
-    const target = e.target;
-    return !!(target && target.closest && target.closest(SPACE_CONTROLS));
-  }
-  function _isInOpenDialog(e) {
-    const target = e.target;
-    return !!(target && target.closest && target.closest(".modal, dialog[open]"));
-  }
-  function _edgeKey(e, edge) {
-    if (state.isPanelOpen || _isInOpenDialog(e)) return;
-    e.preventDefault();
-    if (state.scrollLockActive) return;
-    if (edge === "start") {
-      navigateToIntro();
+  function _deactivateTitleCard(titleCard, direction) {
+    titleCard.classList.remove("is-active");
+    if (direction === "backward") {
+      titleCard.style.transform = "translateY(100vh)";
+      titleCard.classList.remove("is-stacked");
     } else {
-      navigateToStep(state.steps.length);
+      titleCard.classList.add("is-stacked");
     }
   }
-  function _spaceKey(e) {
-    if (_isSpaceControl(e) || _isInOpenDialog(e)) return;
-    e.preventDefault();
-    if (_panelTookScroll(e.shiftKey ? -100 : 100)) return;
-    const direction = e.shiftKey ? "backward" : "forward";
-    _navigateStep(direction);
+  function _clearActiveTitleCard(direction) {
+    if (state.activeTitleCardIndex == null) return;
+    const prevTitle = state.titleCards[state.activeTitleCardIndex];
+    if (prevTitle) _deactivateTitleCard(prevTitle, direction);
+    state.activeTitleCardIndex = null;
   }
-  function _panelTookScroll(delta) {
-    if (!state.isPanelOpen) return false;
-    scrollOpenPanel(delta);
-    return true;
+  function releaseTitleCardsForIntro() {
+    _clearActiveTitleCard("backward");
+    const first = state.titleCards[0];
+    if (first) _deactivateTitleCard(first, "backward");
   }
-  function _navigateStep(direction) {
-    if (state.scrollLockActive) return;
-    if (state.lenis) {
-      keyboardNav(direction);
+  function _snapTransform(el, transform) {
+    el.style.transition = "none";
+    el.style.transform = transform;
+    void el.offsetHeight;
+    el.style.transition = "";
+  }
+  function reconcileStackForJump(targetIndex) {
+    const moved = [];
+    for (let i = 0; i < _stepsData.length; i++) {
+      if (i === targetIndex) continue;
+      const el = state.textCards[i] || state.titleCards[i];
+      if (!el) continue;
+      const below = i < targetIndex;
+      el.classList.remove("is-active");
+      el.classList.toggle("is-stacked", below);
+      el.style.transition = "none";
+      el.style.transform = buildTransform(
+        _readCardMessiness(el),
+        cardBaseFor(i, targetIndex)
+      );
+      moved.push(el);
+    }
+    if (moved.length) {
+      void moved[0].offsetHeight;
+      for (const el of moved) el.style.transition = "";
+    }
+    if (state.activeTitleCardIndex !== targetIndex) state.activeTitleCardIndex = null;
+  }
+  function reconcilePlatesForJump(targetIndex) {
+    const targetScene = state.stepToScene[targetIndex];
+    const moved = [];
+    for (const [sceneIndex, plate] of Object.entries(state.viewerPlates)) {
+      if (!plate || Number(sceneIndex) === targetScene) continue;
+      const el = plate.container;
+      el.style.transition = "none";
+      el.style.transform = "translateY(100%)";
+      plate.deactivate();
+      moved.push(el);
+    }
+    if (moved.length) {
+      void moved[0].offsetHeight;
+      for (const el of moved) el.style.transition = "";
+    }
+  }
+  function _restoreBackwardTarget(cardEl) {
+    if (cardEl.classList.contains("is-stacked") || cardEl.classList.contains("is-active")) return;
+    const idx = _cardStepIndex(cardEl);
+    _snapTransform(cardEl, buildTransform(
+      _readCardMessiness(cardEl),
+      cardBaseFor(idx, idx + 1)
+    ));
+  }
+  function _activateForward(index2, direction, card, step, objectId, prevObjectId, needsNewViewer) {
+    if (needsNewViewer) {
+      _activateNewViewerPlate(objectId, index2, prevObjectId, step, direction);
+      state.currentObjectScene = { objectId, scenePosition: _cardScenePosition(card) };
+      _deactivatePreviousTextCard(index2, direction);
+      _clearActiveTitleCard(direction);
+      _activateTextCard(card);
+      updateObjectCredits(objectId);
+    } else {
+      state.currentObjectScene.scenePosition = _cardScenePosition(card);
+      _deactivatePreviousTextCard(index2, direction);
+      _activateTextCard(card);
+      const plate = _plateForScene(getSceneIndex(index2));
+      if (plate && !plate.container.classList.contains("is-active")) {
+        plate.container.style.transform = "translateY(0)";
+        plate.container.classList.add("is-active");
+      }
+      _retargetPlateForStep(plate, objectId, step, index2);
+    }
+  }
+  function _swapPlatesBackward(currentPlate, prevPlate, index2) {
+    currentPlate?.sendBack();
+    if (prevPlate) {
+      const el = prevPlate.container;
+      el.style.zIndex = _zPlan.plateZ[index2];
+      el.style.transition = "none";
+      el.style.transform = "translateY(0)";
+      void el.offsetHeight;
+      el.style.transition = "";
+      el.classList.add("is-active");
+      if (prevPlate instanceof MediaPlate) prevPlate.center();
+    }
+  }
+  function _activateBackward(index2, direction, card, step, objectId, prevObjectId, needsNewViewer) {
+    _restoreBackwardTarget(card);
+    if (needsNewViewer) {
+      const currentSceneIndex = getSceneIndex(index2 + 1);
+      const currentPlate = currentSceneIndex >= 0 ? state.viewerPlates[currentSceneIndex] : null;
+      const prevPlate = state.viewerPlates[getSceneIndex(index2)];
+      _swapPlatesBackward(currentPlate, prevPlate, index2);
+      state.currentObjectScene = { objectId, scenePosition: _cardScenePosition(card) };
+      _deactivatePreviousTextCard(index2, direction);
+      _clearActiveTitleCard(direction);
+      _activateTextCard(card);
+      updateObjectCredits(objectId);
+    } else {
+      state.currentObjectScene.scenePosition = _cardScenePosition(card);
+      _deactivatePreviousTextCard(index2, direction);
+      _activateTextCard(card);
+      _retargetPlateForStep(_plateForScene(getSceneIndex(index2)), objectId, step, index2);
+    }
+  }
+  function _needsNewViewer(step, prevStep, objectId, prevObjectId) {
+    const currentMode = isFullObjectMode(step);
+    const prevMode = prevStep ? isFullObjectMode(prevStep) : null;
+    const isModeChange = prevMode !== null && currentMode !== prevMode;
+    const isObjectChange = objectId !== prevObjectId;
+    return isObjectChange || isModeChange;
+  }
+  function _refreshPlateAriaLabel(index2, objectId) {
+    const plate = state.viewerPlates[state.stepToScene[index2]];
+    if (!plate) return;
+    const stepAlt = (_stepsData[index2] || {}).alt_text || "";
+    plate.container.setAttribute(
+      "aria-label",
+      _buildAriaLabel(objectId, stepAlt, plate.constructor)
+    );
+  }
+  function activateCard(index2, direction) {
+    if (state.titleCards[index2]) {
+      _activateTitleCardStep(index2, direction);
       return;
     }
+    const card = state.textCards[index2];
+    if (!card) return;
+    const step = _stepsData[index2] || {};
+    const prevStep = index2 > 0 ? _stepsData[index2 - 1] : null;
+    const objectId = card.dataset.object;
+    const prevObjectId = state.currentObjectScene.objectId;
+    const needsNewViewer = _needsNewViewer(step, prevStep, objectId, prevObjectId);
+    const args = [
+      index2,
+      direction,
+      card,
+      step,
+      objectId,
+      prevObjectId,
+      needsNewViewer
+    ];
     if (direction === "forward") {
-      goToNextButtonStep();
+      _activateForward(...args);
     } else {
-      goToPreviousButtonStep();
+      _activateBackward(...args);
+    }
+    _refreshPlateAriaLabel(index2, objectId);
+    preloadAhead(index2, _config.preloadSteps, 2);
+  }
+  function _settlePlates(stepIndex, progress) {
+    const place = (plate, y) => {
+      if (!plate) return;
+      const el = plate.container;
+      const transform = `translateY(${y}%)`;
+      if (el.style.transform !== transform) el.style.transform = transform;
+    };
+    const here = getSceneIndex(stepIndex);
+    const next = getSceneIndex(stepIndex + 1);
+    const after = getSceneIndex(stepIndex + 2);
+    const standing = _standingPlate(stepIndex);
+    if (_isTitleStep(stepIndex)) place(standing, -100);
+    else if (_isTitleStep(stepIndex + 1)) place(standing, -progress * 100);
+    else place(standing, 0);
+    if (next !== here && !_isTitleStep(stepIndex + 1)) {
+      place(_plateForScene(next), (1 - progress) * 100);
+    }
+    if (after !== next && !_isTitleStep(stepIndex + 2)) {
+      place(_plateForScene(after), 100);
     }
   }
-  function _openNextLayer() {
-    if (!state.isPanelOpen) {
-      _openLayerWithContent("layer1", stepHasLayer1Content);
+  function setCardProgress(stepIndex, progress) {
+    const cardStack = document.querySelector(".card-stack");
+    const scrubbing = !!cardStack && cardStack.classList.contains("is-scrubbing");
+    if (!scrubbing && progress >= 1e-3) return;
+    settleCards(stepIndex + 1 + progress);
+  }
+  function settleCards(position) {
+    const contentPos = position - 1;
+    const stepIndex = Math.floor(contentPos);
+    const progress = contentPos - stepIndex;
+    for (let i = 0; i <= stepIndex + 2; i++) {
+      const el = state.textCards[i] || state.titleCards[i];
+      if (!el) continue;
+      placeCard(el, cardBaseFor(i, stepIndex, progress));
+    }
+    _settlePlates(stepIndex, progress);
+  }
+  function _wireViewerForPlate(newPlate, sceneIndex, step) {
+    newPlate.center(step);
+    _evictBeyondPoolCap(sceneIndex);
+  }
+  function _slideInNewPlate(newPlate, prevPlate, sceneIndex, direction) {
+    const el = newPlate.container;
+    if (direction === "forward") {
+      if (sceneIndex === 0) {
+        const currentTransform = el.style.transform;
+        if (!currentTransform || currentTransform === "translateY(100%)") {
+          el.style.transform = "translateY(100%)";
+          void el.offsetHeight;
+        }
+      } else {
+        el.style.transform = "translateY(100%)";
+        void el.offsetHeight;
+      }
+      el.style.transform = "translateY(0)";
+    } else {
+      el.style.transform = "translateY(0)";
+      if (prevPlate) {
+        prevPlate.container.style.transform = "translateY(100%)";
+      }
+    }
+  }
+  function _deactivateDepartingPlate(plate) {
+    plate.deactivate();
+  }
+  function _activateNewViewerPlate(objectId, stepIndex, prevObjectId, step, direction) {
+    const sceneIndex = getSceneIndex(stepIndex);
+    const prevSceneIndex = stepIndex > 0 ? getSceneIndex(stepIndex - 1) : -1;
+    const prevPlate = _plateForScene(prevSceneIndex);
+    const newPlate = _plateForScene(sceneIndex);
+    if (!newPlate) return;
+    newPlate.container.style.zIndex = _zPlan.plateZ[stepIndex];
+    const samePlate = prevPlate && prevPlate === newPlate;
+    if (samePlate) {
+      newPlate.container.style.transform = "translateY(0)";
+    } else {
+      _slideInNewPlate(newPlate, prevPlate, sceneIndex, direction);
+    }
+    newPlate.container.classList.add("is-active");
+    if (prevPlate && !samePlate) _deactivateDepartingPlate(prevPlate);
+    _wireViewerForPlate(newPlate, sceneIndex, step);
+  }
+  function _evictBeyondPoolCap(currentScene) {
+    const loaded = () => Object.values(state.viewerPlates).filter((p) => p instanceof IiifPlate && p.osdWrapper);
+    let live = loaded();
+    while (live.length > state.config.maxViewerCards) {
+      let farthest = live[0];
+      let maxDist = -1;
+      for (const plate of live) {
+        const dist = Math.abs(plate.sceneIndex - currentScene);
+        if (dist > maxDist) {
+          maxDist = dist;
+          farthest = plate;
+        }
+      }
+      farthest.unload();
+      live = loaded();
+    }
+  }
+  function _deactivatePreviousTextCard(newIndex, direction) {
+    const el = document.querySelector(".text-card.is-active");
+    if (!el || Number(el.dataset.stepIndex) === newIndex) return;
+    el.classList.remove("is-active");
+    el.classList.toggle("is-stacked", direction !== "backward");
+    placeCard(el, cardBaseFor(Number(el.dataset.stepIndex), newIndex));
+  }
+  function _writeCardOverlayRect(cardEl) {
+    const hadRect = state.cardOverlayRect != null;
+    state.cardOverlayRect = cardEl.getBoundingClientRect();
+    if (!hadRect) reSnapActiveViewer();
+  }
+  function _activateTextCard(cardEl) {
+    const messiness = _readCardMessiness(cardEl);
+    if (cardEl.scrollTop !== 0) cardEl.scrollTop = 0;
+    cardEl.classList.remove("is-stacked");
+    cardEl.classList.add("is-active");
+    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isScrubbing = document.querySelector(".card-stack")?.classList.contains("is-scrubbing");
+    const idx = _cardStepIndex(cardEl);
+    cardEl.style.transform = buildTransform(
+      messiness,
+      cardBaseFor(idx, idx, isScrubbing ? _liftProgress() : 0)
+    );
+    if (prefersReduced || isScrubbing) {
+      _writeCardOverlayRect(cardEl);
       return;
     }
-    if (state.panelStack.length === 1 && state.panelStack[0]?.type === "layer1") {
-      _openLayerWithContent("layer2", stepHasLayer2Content);
+    if (cardEl._transitionEndHandler) {
+      cardEl.removeEventListener("transitionend", cardEl._transitionEndHandler);
+    }
+    const onTransitionEnd = (ev) => {
+      if (ev.target !== cardEl || ev.propertyName !== "transform") return;
+      cardEl.removeEventListener("transitionend", onTransitionEnd);
+      cardEl._transitionEndHandler = null;
+      if (cardEl.classList.contains("is-active")) _writeCardOverlayRect(cardEl);
+    };
+    cardEl._transitionEndHandler = onTransitionEnd;
+    cardEl.addEventListener("transitionend", onTransitionEnd);
+  }
+  function _stackPreviousTitleCard(index2, direction) {
+    if (state.activeTitleCardIndex == null || state.activeTitleCardIndex === index2) return;
+    const prevTitle = state.titleCards[state.activeTitleCardIndex];
+    if (prevTitle) _deactivateTitleCard(prevTitle, direction);
+  }
+  function _hideDepartingPlateForTitle(index2, direction) {
+    const departingStepIndex = direction === "backward" ? index2 + 1 : index2 - 1;
+    const departingSceneIndex = departingStepIndex >= 0 ? getSceneIndex(departingStepIndex) : -1;
+    const departingPlate = _plateForScene(departingSceneIndex);
+    if (!departingPlate) return;
+    if (direction === "backward") {
+      const el = departingPlate.container;
+      el.style.transition = "none";
+      el.style.transform = "translateY(100%)";
+      void el.offsetHeight;
+      el.style.transition = "";
+    }
+    _deactivateDepartingPlate(departingPlate);
+  }
+  function _activateTitleCardStep(index2, direction) {
+    const titleCard = state.titleCards[index2];
+    if (!titleCard) return;
+    if (direction === "backward") _restoreBackwardTarget(titleCard);
+    _stackPreviousTitleCard(index2, direction);
+    _deactivatePreviousTextCard(index2, direction);
+    _hideDepartingPlateForTitle(index2, direction);
+    titleCard.classList.remove("is-stacked");
+    titleCard.classList.add("is-active");
+    titleCard.style.transform = "translateY(0)";
+    state.activeTitleCardIndex = index2;
+    state.currentObjectScene = { objectId: "", scenePosition: 0 };
+    state.cardOverlayRect = null;
+    updateObjectCredits("");
+    preloadAhead(index2, _config.preloadSteps, 2);
+  }
+  function _warmScene(targetScene) {
+    const plate = state.viewerPlates[targetScene];
+    if (!plate) return;
+    const firstStepIdx = state.sceneFirstStep[targetScene];
+    const step = _stepsData[firstStepIdx];
+    const objectId = step.object || "";
+    if (!objectId) return;
+    plate.load(step);
+    _evictBeyondPoolCap(targetScene);
+    if (plate instanceof IiifPlate) _prefetchTilesForScene(targetScene);
+  }
+  function preloadAhead(currentIndex, ahead, behind) {
+    if (currentIndex >= _stepsData.length - 2) loadNextCardImage();
+    const currentScene = getSceneIndex(currentIndex);
+    if (currentScene < 0) return;
+    for (let offset = 1; offset <= ahead; offset++) {
+      const targetScene = currentScene + offset;
+      if (targetScene >= state.totalScenes) break;
+      _warmScene(targetScene);
+    }
+    for (let offset = ahead + 1; offset <= ahead + 2; offset++) {
+      const tileScene = currentScene + offset;
+      if (tileScene >= state.totalScenes) break;
+      _prefetchTilesForScene(tileScene);
+    }
+    for (let offset = 1; offset <= behind; offset++) {
+      const targetScene = currentScene - offset;
+      if (targetScene < 0) break;
+      _warmScene(targetScene);
     }
   }
-  function _openLayerWithContent(type, hasContent) {
-    const step = getCurrentStepData();
-    const stepNumber = getCurrentStepNumber();
-    if (step && hasContent(step)) {
-      openPanel(type, stepNumber);
+  function _prefetchTilesForScene(sceneIndex) {
+    if (_prefetchedScenes.has(sceneIndex)) return;
+    _prefetchedScenes.add(sceneIndex);
+    const objectId = state.sceneToObject[sceneIndex];
+    if (!objectId) return;
+    const objData = state.objectsIndex[objectId];
+    if (objData?.iiif_manifest || objData?.source_url) return;
+    const basePath = getBasePath();
+    const baseUrl = `${window.location.origin}${basePath}/iiif/objects/${objectId}`;
+    const infoUrl = `${baseUrl}/info.json`;
+    fetch(infoUrl).then((r) => r.json()).then((info) => {
+      const firstStepIdx = state.sceneFirstStep[sceneIndex];
+      const step = _stepsData[firstStepIdx];
+      if (!step) return;
+      const x = parseFloat(step.x);
+      const y = parseFloat(step.y);
+      const zoom = parseFloat(step.zoom);
+      if (isNaN(x) || isNaN(y) || isNaN(zoom)) return;
+      const urls = _computeTileUrls(baseUrl, info, x, y, zoom, _plateViewerSize(sceneIndex));
+      for (const url of urls) {
+        const link = document.createElement("link");
+        link.rel = "prefetch";
+        link.as = "image";
+        link.href = url;
+        document.head.appendChild(link);
+      }
+    }).catch(() => {
+    });
+  }
+  function _plateViewerSize(sceneIndex) {
+    const el = state.viewerPlates[sceneIndex]?.container;
+    if (el?.clientWidth > 0 && el.clientHeight > 0) {
+      return { width: el.clientWidth, height: el.clientHeight };
     }
+    return { width: window.innerWidth, height: window.innerHeight };
   }
-  function _closeTopmostPanel(e) {
-    if (!state.isPanelOpen) return;
-    e.preventDefault();
-    closeTopPanel();
+  function _tileSourceShape(info) {
+    return {
+      imageW: info.width,
+      imageH: info.height,
+      tileSize: info.tiles?.[0]?.width || 512,
+      scaleFactors: info.tiles?.[0]?.scaleFactors || [1],
+      version: _imageApiVersion(info)
+    };
   }
-  function scrollOpenPanel(delta) {
-    const top = state.panelStack[state.panelStack.length - 1];
-    if (!top) return;
-    const panel = document.getElementById(`panel-${top.type}`);
-    const body = panel?.querySelector(".offcanvas-body");
-    if (body) body.scrollBy({ top: delta, behavior: "smooth" });
+  function _imageApiVersion(info) {
+    const context = [].concat(info["@context"] || []).join(" ");
+    return context.includes("/image/3/") || info.type === "ImageService3" ? 3 : 2;
   }
-  function getCurrentStepNumber() {
-    if (state.currentIndex < 0 || state.currentIndex >= state.steps.length) {
-      return null;
+  function _tileUrl(baseUrl, { imageW, imageH, tileSize, version: version2 }, tile, scaleFactor) {
+    const levelW = Math.ceil(imageW / scaleFactor);
+    const levelH = Math.ceil(imageH / scaleFactor);
+    const oneTile = levelW < tileSize && levelH < tileSize;
+    const region = oneTile || tile.x === 0 && tile.y === 0 && tile.w === imageW && tile.h === imageH ? "full" : `${tile.x},${tile.y},${tile.w},${tile.h}`;
+    const outW = oneTile ? levelW : Math.ceil(tile.w / scaleFactor);
+    const outH = oneTile ? levelH : Math.ceil(tile.h / scaleFactor);
+    let size;
+    if (version2 === 3) {
+      size = outW === imageW && outH === imageH ? "max" : `${outW},${outH}`;
+    } else {
+      size = outW === imageW ? "full" : `${outW},`;
     }
-    return state.steps[state.currentIndex].dataset.step;
+    return `${baseUrl}/${region}/${size}/0/default.jpg`;
   }
-  function getCurrentStepData() {
-    const stepNumber = getCurrentStepNumber();
-    if (!stepNumber) return null;
-    const steps = window.storyData?.steps || [];
-    return steps.find((s) => s.step == stepNumber);
+  function _prefetchFraming(imageW, imageH, x, y, zoom, container) {
+    const vpW = window.innerWidth;
+    const vpH = window.innerHeight;
+    const r = state.cardOverlayRect;
+    const cardBox = r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null;
+    const placementMode = _deriveCardPlacement(cardBox, vpW, vpH);
+    const viewer = container || { width: vpW, height: vpH };
+    const target = computeFocalTarget(x, y, zoom, imageW, imageH, cardBox, placementMode);
+    const shown = target && visibleImageRegion(target, zoom, viewer);
+    if (shown) return { region: shown, scale: framePlacement(target, zoom, viewer).s };
+    const centreX = x * imageW;
+    const centreY = y * imageH;
+    const scale = zoom * (vpW / imageW);
+    const halfW = vpW / scale / 2;
+    const halfH = vpH / scale / 2;
+    return {
+      region: {
+        left: Math.max(0, centreX - halfW),
+        top: Math.max(0, centreY - halfH),
+        right: Math.min(imageW, centreX + halfW),
+        bottom: Math.min(imageH, centreY + halfH)
+      },
+      scale
+    };
   }
-  function updateViewerInfo(stepIndex) {
-    const counter = document.getElementById("step-counter");
-    const infoElement = document.getElementById("current-object-title");
-    if (!counter || !infoElement) return;
-    if (stepIndex < 0) {
-      counter.classList.add("d-none");
-      return;
+  var OSD_MIN_PIXEL_RATIO = 0.5;
+  function _drawnScaleFactor(scaleFactors, scale) {
+    const maxLevel = Math.round(Math.log(Math.max(...scaleFactors, 1)) * Math.LOG2E);
+    const density = Math.max(window.devicePixelRatio || 1, 1);
+    const ratioAtLevel0 = density * scale * Math.pow(2, maxLevel);
+    const level = Math.min(
+      Math.abs(maxLevel),
+      Math.abs(Math.floor(Math.log(ratioAtLevel0 / OSD_MIN_PIXEL_RATIO) / Math.log(2)))
+    );
+    return Math.pow(2, maxLevel - level);
+  }
+  function _cellRange(region, effectiveTile, imageW, imageH) {
+    const columns = Math.ceil(imageW / effectiveTile);
+    const rows = Math.ceil(imageH / effectiveTile);
+    return {
+      x0: Math.min(Math.floor(region.left / effectiveTile), columns - 1),
+      x1: Math.min(Math.floor(region.right / effectiveTile), columns - 1) + 1,
+      y0: Math.min(Math.floor(region.top / effectiveTile), rows - 1),
+      y1: Math.min(Math.floor(region.bottom / effectiveTile), rows - 1) + 1
+    };
+  }
+  function _cellBound(tileSize, viewer) {
+    const density = Math.max(window.devicePixelRatio || 1, 1);
+    const smallestTile = tileSize * OSD_MIN_PIXEL_RATIO / density;
+    return (Math.ceil(viewer.width / smallestTile) + 1) * (Math.ceil(viewer.height / smallestTile) + 1);
+  }
+  function _tileUrlsForRegion(baseUrl, region, shape, scaleFactor, limit) {
+    const { imageW, imageH, tileSize } = shape;
+    const effectiveTile = tileSize * scaleFactor;
+    const { x0, x1, y0, y1 } = _cellRange(region, effectiveTile, imageW, imageH);
+    const urls = [];
+    for (let tx = x0; tx < x1; tx++) {
+      for (let ty = y0; ty < y1; ty++) {
+        const rx = tx * effectiveTile;
+        const ry = ty * effectiveTile;
+        const rw = Math.min(effectiveTile, imageW - rx);
+        const rh = Math.min(effectiveTile, imageH - ry);
+        if (rw <= 0 || rh <= 0) continue;
+        urls.push(_tileUrl(baseUrl, shape, { x: rx, y: ry, w: rw, h: rh }, scaleFactor));
+        if (urls.length >= limit) return urls;
+      }
     }
-    counter.classList.remove("d-none");
-    const total = (window.storyData?.steps || []).filter((s) => !s._metadata).length;
-    const stepTemplate = window.telarLang.stepNumber || "Step {{ number }}";
-    const display = stepTemplate.replace("{{ number }}", stepIndex + 1);
-    infoElement.textContent = total > 0 ? `${display} / ${total}` : display;
+    return urls;
+  }
+  function _computeTileUrls(baseUrl, info, x, y, zoom, container) {
+    const shape = _tileSourceShape(info);
+    const viewer = container || { width: window.innerWidth, height: window.innerHeight };
+    const { region, scale } = _prefetchFraming(shape.imageW, shape.imageH, x, y, zoom, viewer);
+    const scaleFactor = _drawnScaleFactor(shape.scaleFactors, scale);
+    return _tileUrlsForRegion(baseUrl, region, shape, scaleFactor, _cellBound(shape.tileSize, viewer));
   }
 
   // assets/js/telar-story/ios-device.js

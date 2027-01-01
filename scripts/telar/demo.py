@@ -36,7 +36,12 @@ Bundle format compatibility: v0.6.0 bundles use `medium`, `dimensions`, and
 `subjects`, `featured`, and `source`. Both formats are supported — new fields
 are populated when present, old fields are ignored gracefully.
 
-Version: v1.8.1
+A bundle object may also carry columns of the demo author's own, under the
+header their sheet gave them. The merge keeps those on the object, as a
+site's own sheet keeps a custom column, so the object page shows them as
+custom metadata; a bundle without any merges as before.
+
+Version: v1.8.4
 """
 
 import contextlib
@@ -51,6 +56,7 @@ from telar.markdown import render_markdown
 from telar.widgets import process_widgets
 from telar.glossary import (GlossaryTerms, place_demo_terms,
                             process_glossary_links)
+from telar.csv_utils import OBJECT_FIELDS, RESERVED_COLUMN_NAMES
 from telar.glossary_kinds import resolve_kind
 from telar.media_type import detect_media_type
 from telar.processors.stories import _detect_latex, render_answer
@@ -207,6 +213,15 @@ def _merge_demo_objects(bundle, data_dir):
                     for key in _DEMO_OBJECT_OPTIONAL:
                         if obj_data.get(key) not in (None, ''):
                             demo_obj[key] = obj_data[key]
+                    # Any other key is the demo author's own column, kept
+                    # under its header as a site's own sheet keeps one, so
+                    # the object page shows it as custom metadata.
+                    for key, value in obj_data.items():
+                        if (key in OBJECT_FIELDS or key in demo_obj
+                                or key.lower().strip() in RESERVED_COLUMN_NAMES):
+                            continue
+                        if value not in (None, ''):
+                            demo_obj[key] = value
                     # Classified as a site's own objects are, from the source
                     # URL, so objects.json and the object page agree; the
                     # bundle's media_type is not read.

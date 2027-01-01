@@ -22,15 +22,19 @@
  * handleHashChange. scrollRestoration is already set to 'manual' in
  * scroll-engine.js, which prevents browser scroll restoration from interfering.
  *
- * @version v1.8.1
+ * The next-story card has no fragment. While it is shown the fragment names the
+ * last step, so a link copied from there, or a reload, opens that step.
+ *
+ * @version v1.8.4
  */
 
 import { state, moveSeconds } from './state.js';
 import { setMoveSeconds } from './card-height.js';
 import { activateCard, reconcileStackForJump, reconcilePlatesForJump } from './card-pool.js';
-import { goToStep, jumpButtonsTo, putButtonsOnIntro, updateViewerInfo } from './navigation.js';
+import { goToStep, jumpButtonsTo, putButtonsOnIntro, updateButtonNavStates, updateViewerInfo } from './navigation.js';
 import { closeAllPanels, closePanel, openPanel } from './panels.js';
 import { jumpScrollTo, isMoveInFlight } from './scroll-engine.js';
+import { showNextCard, hideNextCard } from './next-card.js';
 
 // ── Deep-link panel-open timer ladder ───────────────────────────────────────────
 
@@ -194,6 +198,7 @@ export function navigateToIntro() {
   closeAllPanels();
   // A jump carries no camera travel: the cards move over the base.
   setMoveSeconds(moveSeconds(0));
+  hideNextCard(-1);
 
   // Every card and plate goes where a walk back to the intro would leave it.
   // Without this, the cards above step 0 stay stacked and the current step's
@@ -242,6 +247,17 @@ export function navigateToStep(stepNumber) {
   closeAllPanels();
   setMoveSeconds(moveSeconds(0));
 
+  // The last step is still in place under the next-story card: leaving the
+  // card is the whole of the move back to it.
+  if (state.nextCardShown && targetIndex === state.currentIndex) {
+    _jumpPosition(targetIndex + 1);
+    hideNextCard();
+    updateButtonNavStates();
+    writeHash();
+    return;
+  }
+  hideNextCard(targetIndex);
+
   // Close every plate but the target's before jumping, or one the reader
   // walked onto earlier is still open behind the step they land on.
   reconcilePlatesForJump(targetIndex);
@@ -272,6 +288,34 @@ export function navigateToStep(stepNumber) {
   }
 
   writeHash();
+}
+
+/**
+ * Go to the next-story card from anywhere in the story (the End key).
+ *
+ * The card is shown over the last step, so the story is put on that step first
+ * where it is not there already.
+ */
+export function navigateToNextCard() {
+  if (state.nextCardShown) return;
+
+  if (state.currentIndex !== state.steps.length - 1) navigateToStep(state.steps.length);
+  setMoveSeconds(moveSeconds(0));
+  _jumpPosition(state.steps.length + 1);
+  showNextCard();
+  updateButtonNavStates();
+}
+
+/**
+ * Jump the scroll engine, where it runs, to a position: 0 is the intro.
+ *
+ * @param {number} position
+ */
+function _jumpPosition(position) {
+  if (!state.lenis) return;
+  jumpScrollTo(position * state.scrollStepPx);
+  if (state.snap) state.snap.currentSnapIndex = position; // keep Snap aligned
+  state.scrollPosition = position;
 }
 
 /**
@@ -344,7 +388,7 @@ function _jumpToIndex(targetIndex) {
  */
 function _scheduleGlossaryClick(parsed, targetIndex, delay) {
   _deepLinkTimers.push(setTimeout(() => {
-    if (state.currentIndex !== targetIndex) return;
+    if (state.currentIndex !== targetIndex || state.nextCardShown) return;
     const panelContent = document.getElementById('panel-layer' + parsed.layer + '-content');
     const target = panelContent?.querySelector(`[data-deep-link-n="${parsed.subN}"]`);
     if (target) target.click();
@@ -372,7 +416,7 @@ function _scheduleLayerOpen(parsed, targetIndex, delay) {
   // Each deferred open also re-checks that we are still on the deep-link
   // target before acting — a backstop that covers navigation paths the
   // interaction listener can't (e.g. a nav-button tap).
-  const onTarget = () => state.currentIndex === targetIndex;
+  const onTarget = () => state.currentIndex === targetIndex && !state.nextCardShown;
 
   // Open layer1 first if the target is layer2 or deeper
   if (parsed.layer >= 2) {
@@ -517,7 +561,7 @@ export function handleHashChange() {
   if (!parsed) return;
 
   const targetIndex = Math.min(parsed.step - 1, state.steps.length - 1);
-  if (state.currentIndex === targetIndex && !isMoveInFlight()) {
+  if (state.currentIndex === targetIndex && !isMoveInFlight() && !state.nextCardShown) {
     _settleOnStep(parsed, targetIndex);
     return;
   }

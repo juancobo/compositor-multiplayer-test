@@ -7,7 +7,7 @@
  * copy-to-clipboard functionality, embed code generation, and social media
  * sharing links.
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 @use 'responsive' as *;
@@ -504,6 +504,23 @@
     }
   }
 
+}
+
+/* The ghost style above is white, and does not show on the pale ground of a
+   section title, or of a next-story card that has no picture at its top: it
+   takes its solid style while one of them is shown. */
+@media (max-width: $telar-vertical-min-width) {
+  body:has(.title-card.is-active) .share-button-icon-text,
+  body:has([data-next-story]:not([hidden], [inert], .next-story-card--with-image)) .share-button-icon-text {
+    background: rgba(255, 255, 255, 0.95);
+    border: 2px solid rgba(0, 0, 0, 0.1);
+    color: #333;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+
+    .share-button-icon {
+      color: #333;
+    }
+  }
 }
 
 /* Story intro share button placement */

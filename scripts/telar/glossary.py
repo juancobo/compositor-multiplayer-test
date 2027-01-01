@@ -27,7 +27,11 @@ with `class="glossary-inline-link"`, a `data-term-id` attribute holding the
 stored key, and a `data-term-url` attribute holding the path the term's page
 is published at. `telar.js` fetches that path when the link is clicked.
 Demo glossary terms (those prefixed with `demo-`) get an extra
-`data-demo="true"` attribute.
+`data-demo="true"` attribute. Every link also carries `data-glossary-kind`,
+the id of the entry's kind (the default kind for an entry with none), after
+the other attributes: the stylesheet draws the kind's icon before the link's
+text from it, so the text itself is unchanged. A site's own kind is written
+as it is, and a link without the attribute shows no icon.
 
 The page path is not the stored key. Jekyll publishes each glossary page at
 `/glossary/:name/`, where `:name` is its slugified filename, lowercased: the
@@ -54,7 +58,7 @@ Term matching is case-insensitive: an author's `[[Term]]` resolves against
 the stored key regardless of casing, and the rendered `data-term-id` is the
 stored key.
 
-Version: v1.8.1
+Version: v1.8.4
 """
 
 import bisect
@@ -70,7 +74,8 @@ import yaml
 
 from telar.config import get_lang_string, warnings_hidden
 from telar.widgets import render_widget_html, site_base_url
-from telar.glossary_kinds import (default_kind, front_matter_kind, kind_icon,
+from telar.glossary_kinds import (default_kind, front_matter_kind, icon_drawing,
+                                  kind_icon,
                                   kind_text, resolve_kind)
 from telar.story_pages import jekyll_slug
 from telar.csv_utils import (GLOSSARY_COLUMN_ALIASES, ColumnCollisionError, ReservedColumnError,
@@ -377,6 +382,7 @@ def _glossary_callout(match, glossary_terms, lower_map, warnings_list,
         'demo': term_id.startswith('demo-'),
         'kind': kind,
         'icon': kind_icon(kind),
+        'drawing': icon_drawing(kind_icon(kind)),
         'label': kind_text(kind, 'label'),
         # Decoded as a link's display text is; the template escapes it.
         'title': html.unescape(glossary_terms[term_id]),
@@ -709,6 +715,7 @@ def process_glossary_links(text, glossary_terms, warnings_list=None, step_num=No
                 display_text = glossary_terms[term_id]
             demo_attr = ' data-demo="true"' if term_id.startswith('demo-') else ''
             term_url = glossary_term_url(term_id, base_url)
+            kind = getattr(glossary_terms, 'kinds', {}).get(term_id, default_kind())
             # Escape the canonical term id, the URL and the display text so a
             # quote or angle bracket in any of them cannot break out of the
             # link markup. The display text is decoded first: an entity the
@@ -716,7 +723,8 @@ def process_glossary_links(text, glossary_terms, warnings_list=None, step_num=No
             # and in a panel markdown has already turned & into &amp;.
             return (f'<a href="#" class="glossary-inline-link"'
                     f' data-term-id="{html.escape(term_id, quote=True)}"'
-                    f' data-term-url="{html.escape(term_url, quote=True)}"{demo_attr}>'
+                    f' data-term-url="{html.escape(term_url, quote=True)}"{demo_attr}'
+                    f' data-glossary-kind="{html.escape(kind, quote=True)}">'
                     f'{html.escape(html.unescape(display_text))}</a>')
         else:
             # Invalid term - create error indicator (author's original casing preserved)

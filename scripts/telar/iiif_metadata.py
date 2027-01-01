@@ -117,6 +117,37 @@ def extract_language_map_value(language_map, site_language='en'):
     return ''
 
 
+def read_v2_text(value, site_language='en', joiner=' '):
+    """
+    Read a text of IIIF Presentation API 2, such as a label or a description.
+
+    It can be a string, an object with `@value` and `@language`, or a list of
+    either. When any of them names its language, the ones in one language are
+    used: the site's, else English, else those that name none, else the
+    language of the first.
+
+    Args:
+        value: The property as the manifest gives it
+        site_language: Preferred language code
+        joiner: What goes between the texts of a list
+
+    Returns:
+        str: The text, or an empty string
+    """
+    texts = []
+    for item in value if isinstance(value, list) else [value]:
+        language = item.get('@language') if isinstance(item, dict) else None
+        text = item.get('@value') if isinstance(item, dict) else item
+        if text:
+            texts.append((language, str(text)))
+    if not texts:
+        return ''
+
+    languages = [language for language, _ in texts]
+    chosen = next((code for code in (site_language, 'en', None) if code in languages), languages[0])
+    return joiner.join(text for language, text in texts if language == chosen)
+
+
 def strip_html_tags(text):
     """
     Remove all HTML tags from text, preserve plain text only.

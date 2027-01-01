@@ -25,8 +25,12 @@
 #                    the glossary page; the page shows headings unless every
 #                    entry is of the default kind
 #   icon             the icon of the kind's glossary callout, one of those in
-#                    _includes/widgets/glossary.html; a site's own kind has
-#                    none and gets the exclamation mark
+#                    _includes/widgets/glossary.html, and of its links in the
+#                    text (_sass/_panels.scss draws the same shapes for
+#                    source, entity, place and term). A site's own kind sets
+#                    its icon under `glossary: kinds:` in _config.yml, from
+#                    _data/glossary_icons.yml; without one its callout gets
+#                    the exclamation mark and a link in the text gets no icon
 #   intro            language key of the glossary page's introduction when the
 #                    site has entries of this kind; the page uses
 #                    pages.glossary_intro otherwise. One kind has one.

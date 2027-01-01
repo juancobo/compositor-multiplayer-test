@@ -42,7 +42,12 @@
  * managed by panels.js). This prevents accidental step changes while the
  * user is reading panel content.
  *
- * @version v1.8.0
+ * Where a next-story card follows the last step (next-card.js), every one of
+ * these goes one position further: "next" and End reach the card, "previous"
+ * leaves it, and "next" is disabled on it rather than on the last step. A key
+ * pressed on one of the card's own links or buttons is that control's.
+ *
+ * @version v1.8.4
  */
 
 import { state, BUTTON_NAV_COOLDOWN, moveSeconds } from './state.js';
@@ -50,7 +55,7 @@ import { setMoveSeconds } from './card-height.js';
 import { travelBetween } from './camera-travel.js';
 import { activateCard, releaseTitleCardsForIntro } from './card-pool.js';
 import { advanceToStep, buttonHeading, keyboardNav } from './scroll-engine.js';
-import { writeHash, navigateToIntro, navigateToStep } from './deep-link.js';
+import { writeHash, navigateToIntro, navigateToStep, navigateToNextCard } from './deep-link.js';
 import { initializeLoadingShimmer, showViewerSkeletonState } from './viewer.js';
 import {
   openPanel,
@@ -58,6 +63,9 @@ import {
   stepHasLayer1Content,
   stepHasLayer2Content,
 } from './panels.js';
+import {
+  hasNextCard, lastPosition, showNextCard, hideNextCard, cardControlTookKey,
+} from './next-card.js';
 
 // ── Keyboard navigation ────────────────────────────────────────────────────────
 
@@ -335,7 +343,11 @@ function goToNextButtonStep() {
     _dismissButtonIntro();
     return;
   }
-  if (state.currentButtonStep >= state.steps.length - 1) {
+  if (state.nextCardShown || state.currentButtonStep >= lastPosition()) {
+    return;
+  }
+  if (state.currentButtonStep === state.steps.length - 1) {
+    _moveOverNextCard(showNextCard);
     return;
   }
   goToButtonStep(state.currentButtonStep + 1);
@@ -352,6 +364,10 @@ function goToPreviousButtonStep() {
   if (state.buttonInIntro) {
     return;
   }
+  if (state.nextCardShown) {
+    _moveOverNextCard(hideNextCard);
+    return;
+  }
   // From step 0 → intro state
   if (state.currentButtonStep === 0) {
     _restoreButtonIntro();
@@ -361,9 +377,27 @@ function goToPreviousButtonStep() {
 }
 
 /**
+ * Show or leave the next-story card by a button tap. The story stays on its
+ * last step, so nothing else about where the reader is changes.
+ *
+ * @param {Function} move - showNextCard or hideNextCard
+ */
+function _moveOverNextCard(move) {
+  if (state.buttonNavCooldown) return;
+
+  state.buttonNavCooldown = true;
+  setTimeout(() => { state.buttonNavCooldown = false; }, BUTTON_NAV_COOLDOWN);
+
+  // The card carries no camera travel: the move takes the base.
+  setMoveSeconds(moveSeconds(0));
+  move();
+  updateButtonNavStates();
+}
+
+/**
  * Restore the intro card in button navigation (backward from step 0).
  *
- * The same four pieces the desktop intro restoration moves, plus the two
+ * The same pieces the desktop intro restoration moves, plus the two
  * things button navigation owns: the tap cooldown, and the button states
  * that keep "previous" disabled on the intro. The plate is taken by
  * position rather than by object id, because button navigation tracks steps
@@ -379,6 +413,7 @@ function _restoreButtonIntro() {
   setMoveSeconds(moveSeconds(0));
   _showIntroCard();
   _sendFirstTextCardOffScreen();
+  releaseTitleCardsForIntro();
   _sendPlateOffScreen(state.viewerPlates[0]);
 
   state.currentObjectScene = { objectId: null, scenePosition: 0 };
@@ -433,7 +468,7 @@ function _dismissButtonIntro() {
  * @param {number} newIndex - Target step index, or -1 for the intro.
  */
 function _moveThroughEngine(newIndex) {
-  if (newIndex < -1 || newIndex >= state.steps.length) return;
+  if (newIndex < -1 || newIndex > lastPosition()) return;
   if (state.buttonNavCooldown) return;
   if (!advanceToStep(newIndex)) return;
 
@@ -501,12 +536,13 @@ function goToButtonStep(newIndex) {
 }
 
 /**
- * Update button enabled/disabled states at step boundaries.
+ * Update button enabled/disabled states at the ends of the story.
  */
-function updateButtonNavStates() {
+export function updateButtonNavStates() {
   if (!state.buttonNavButtons) return;
   state.buttonNavButtons.prev.disabled = !!state.buttonInIntro;
-  state.buttonNavButtons.next.disabled = (state.currentButtonStep === state.steps.length - 1);
+  state.buttonNavButtons.next.disabled =
+    state.nextCardShown || state.currentButtonStep === lastPosition();
 }
 
 // ── Keyboard input ─────────────────────────────────────────────────────────
@@ -555,11 +591,14 @@ const REPEAT_CANCELLED_KEYS = new Set([
  * Home and End go to the intro and the last step on
  * the first press; their repeats are cancelled and take no step. Every key this
  * reads is left to an open dialog when it comes from inside one: the step
- * keys, Space, Home and End, ArrowLeft, ArrowRight and Escape.
+ * keys, Space, Home and End, ArrowLeft, ArrowRight and Escape. A link or
+ * button of the next-story card takes its own keys the same way.
  *
  * @param {KeyboardEvent} e
  */
 function handleKeyboard(e) {
+  if (cardControlTookKey(e)) return;
+
   if (e.repeat && !state.isPanelOpen) {
     _repeatKey(e);
     return;
@@ -688,8 +727,9 @@ function _isInOpenDialog(e) {
 }
 
 /**
- * Go to the intro (Home) or the last step (End), by the moves Back to Start
- * and a contents link make, and cancel the browser's own jump, which would
+ * Go to the intro (Home) or the end of the story (End), which is the last step
+ * or the next-story card after it, by the moves Back to Start and a contents
+ * link make, and cancel the browser's own jump, which would
  * scroll the document under the scroll engine.
  *
  * An open panel and an open dialog keep the key, uncancelled. A scroll lock
@@ -706,6 +746,8 @@ function _edgeKey(e, edge) {
 
   if (edge === 'start') {
     navigateToIntro();
+  } else if (hasNextCard()) {
+    navigateToNextCard();
   } else {
     navigateToStep(state.steps.length);
   }
@@ -773,9 +815,11 @@ function _navigateStep(direction) {
  *
  * With nothing open that is layer 1; above a single open layer 1 it is
  * layer 2. Layer 2 is the top of the stack, so a deeper stack, or a stack
- * whose one panel is not a layer 1, opens nothing.
+ * whose one panel is not a layer 1, opens nothing. The next-story card has no
+ * layers, and the last step's stay closed under it.
  */
 function _openNextLayer() {
+  if (state.nextCardShown) return;
   if (!state.isPanelOpen) {
     _openLayerWithContent('layer1', stepHasLayer1Content);
     return;

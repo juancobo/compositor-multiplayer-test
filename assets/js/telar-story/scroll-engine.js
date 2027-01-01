@@ -36,7 +36,13 @@
  * is unreliable on that platform; the code path falls through to
  * button-only navigation in main.js.
  *
- * @version v1.8.1
+ * After the last step — where the next-story card follows the story, the
+ * surface is one viewport longer and the card is its last position. The scroll,
+ * the snap and the keyboard reach it as they reach a step; next-card.js puts it
+ * where the position says and shows it. It is not a step, so the step the
+ * engine reports stays the last one.
+ *
+ * @version v1.8.4
  */
 
 import Lenis from 'lenis';
@@ -51,6 +57,7 @@ import { initializeLoadingShimmer } from './viewer.js';
 import { lerpIiifPosition } from './iiif-card.js';
 import { timeMove, keyboardTarget } from './move-plan.js';
 import { isInsidePanel, isStoryInput } from './story-input.js';
+import { hasNextCard, lastPosition, moveNextCardTo } from './next-card.js';
 
 // ── Module-level references ───────────────────────────────────────────────────
 
@@ -103,7 +110,7 @@ let navTargetToken = 0;
 // Which way the reader's scroll was last travelling, and where it was. A
 // gesture that stops between steps is carried the way it was already going.
 let scrollDirection = 1;
-let lastPosition = 0;
+let previousPosition = 0;
 
 // Where a move the engine is driving is going, as a scroll position, held
 // beside the token of the move that set it. A resize that lands mid-move ends
@@ -159,8 +166,8 @@ function endNav(token) {
 }
 
 /**
- * Hold a scroll position inside the story: 0 is the intro, and the last step
- * is the end of it.
+ * Hold a scroll position inside the story: 0 is the intro, and the last step,
+ * or the next-story card after it, is the end of it.
  *
  * @param {number} position
  * @returns {number}
@@ -182,6 +189,9 @@ let armedAt = 0;  // the scroll offset at which a frame last held is-scrubbing o
 // How near a whole step counts as resting on it. A scroll lands on fractions
 // of a pixel, and a thousandth of a viewport is under a pixel on every cell.
 const REST_TOLERANCE = 0.001;
+
+/** How near an end of the story, as a share of the viewport, a snap to it has landed. */
+const END_TOLERANCE = 0.01;
 
 // Past its minimum the post-snap dwell holds while input is the tail of the wheel
 // gesture that drove the snap, which would carry it a second step, for MAX_HOLD_MS
@@ -228,7 +238,8 @@ function _noteInput({ deltaY = 0, event } = {}) {
  *   scroll position N = content step N-1
  *
  * The scroll surface is (stepCount + 1) viewports tall so the intro
- * occupies position 0 and content steps start at position 1.
+ * occupies position 0 and content steps start at position 1. A next-story
+ * card adds one more, at position stepCount + 1.
  *
  * @param {number} stepCount - Total number of story steps.
  */
@@ -259,7 +270,7 @@ export function initScrollEngine(stepCount) {
   // Prevent browser from restoring scroll position on back/forward nav
   history.scrollRestoration = 'manual';
 
-  totalPositions = stepCount + 1;
+  totalPositions = stepCount + 1 + (hasNextCard() ? 1 : 0);
 
   // Set scroll surface height so browser has real scrollable overflow
   state.scrollStepPx = window.innerHeight;
@@ -290,6 +301,7 @@ export function initScrollEngine(stepCount) {
       [snapRun, snapRef] = [runStart, recentSizes.at(-1) ?? Infinity];
     },
     onSnapComplete: () => {
+      if (_endSnapCutShort()) return;
       state.isSnapping = false;
       // Force a final position update — the last scroll callback may have
       // fired just before the snap landed (e.g. position 0.99 instead of
@@ -312,7 +324,8 @@ export function initScrollEngine(stepCount) {
     },
   });
 
-  // Register snap points: 0 = intro, 1..stepCount = content steps
+  // Register snap points: 0 = intro, 1..stepCount = content steps, then the
+  // next-story card where there is one
   registerSnapPoints(totalPositions);
 
   // The is-scrubbing flag spans the reader's own scroll, from the first raw
@@ -359,9 +372,9 @@ export function initScrollEngine(stepCount) {
     // the position the relayout needs to put them back where they were.
     if (remapping || window.innerHeight !== _stepPx()) return;
     const position = l.animatedScroll / _stepPx();
-    if (position !== lastPosition) {
-      scrollDirection = position > lastPosition ? 1 : -1;
-      lastPosition = position;
+    if (position !== previousPosition) {
+      scrollDirection = position > previousPosition ? 1 : -1;
+      previousPosition = position;
     }
     updateScrollPosition(position);
     // Armed on every frame of the reader's own scroll, flagged or not: a
@@ -435,11 +448,21 @@ function endScrub({ carry = true, settle = true } = {}) {
   if (!lenis) return;
 
   const position = lenis.animatedScroll / _stepPx();
-  if (settle) settleCards(position);
+  if (settle) _settleSteps(position);
   // Only a reader's own gesture coming to rest is carried to the nearer step.
   // A programmatic move ends scrubbing on its way past and already knows its
   // landing, so carrying it as well would put two moves on one scroll.
   if (carry) carryToNearestStep(position);
+}
+
+/**
+ * Settle the cards of the story's steps at a scroll position. Past the last
+ * step they stay as they rest on it, under the next-story card.
+ *
+ * @param {number} position - Scroll position; 0 is the intro.
+ */
+function _settleSteps(position) {
+  settleCards(hasNextCard() ? Math.min(position, state.steps.length) : position);
 }
 
 /**
@@ -473,6 +496,7 @@ function carryToNearestStep(position) {
   const token = beginNav();
   _recordMoveTarget(token, nearest);
   const seconds = timeMove(position, nearest);
+  moveNextCardTo(nearest);
   lenis.scrollTo(nearest * _stepPx(), {
     duration: seconds,
     easing: (t) => 1 - Math.pow(1 - t, 3),  // ease-out cubic
@@ -562,7 +586,7 @@ function _remapToHeight(surface, height) {
     if (Number.isInteger(position)) snap.currentSnapIndex = position;
   }
 
-  lastPosition = position;
+  previousPosition = position;
   updateScrollPosition(position);
   // Settles the cards at the kept position, and carries a gesture that was
   // stopped between steps on to the step it was heading for.
@@ -570,6 +594,34 @@ function _remapToHeight(surface, height) {
   // A move that landed while the window and the layout disagreed states its
   // step here, so the fragment is written here too.
   if (moving || state.currentIndex !== enteredFrom) writeHash();
+}
+
+/**
+ * Start a snap to either end of the story over, if Lenis reported it complete
+ * with the scroll still on its way.
+ *
+ * A wheel gesture that would pass an end of the surface has that end as its
+ * target already, and Lenis answers a snap to the offset it holds as its target
+ * by calling the completion at once. The dwell would then stop the scroll short
+ * of the end, with the counter on the step before the last, and the gesture
+ * back would start from there and pass over a step.
+ *
+ * A scroll within END_TOLERANCE of the end has reached it. The browser keeps a
+ * scroll offset in whole device pixels, which are several CSS pixels each in a
+ * window zoomed far out, so a snap can end that far off, and starting it over
+ * would end there again.
+ *
+ * @returns {boolean} Whether the snap was started over.
+ */
+function _endSnapCutShort() {
+  const end = snap.currentSnapIndex;
+  if (end !== 0 && end !== totalPositions - 1) return false;
+  if (remapping || window.innerHeight !== _stepPx()) return false;
+  if (Math.abs(lenis.animatedScroll / _stepPx() - end) < END_TOLERANCE) return false;
+  lenis.stop();
+  lenis.start();
+  snap.goTo(end);
+  return true;
 }
 
 /**
@@ -602,7 +654,7 @@ function registerSnapPoints(count) {
  * @returns {boolean} Whether the move started.
  */
 export function advanceToStep(targetIndex) {
-  if (targetIndex < -1 || targetIndex >= state.steps.length) return false;
+  if (targetIndex < -1 || targetIndex > lastPosition()) return false;
 
   // Use state.lenis (set during initScrollEngine) — allows test injection
   const lenisInstance = state.lenis || lenis;
@@ -735,15 +787,17 @@ function _clearDwell() {
  * zone's own restore is suppressed by keyboardNavInFlight for the whole
  * animation, so the restore runs here — the same call the scroll zone and the
  * Back to Start button make, so index, fragment and nav button end up where
- * those paths leave them.
+ * those paths leave them. The next-story card is shown over the last step, so
+ * the step to enter for it is that one.
  */
 function _activateKeyboardTarget(target, direction) {
-  const targetStep = target - 1;
+  const targetStep = Math.min(target, state.steps.length) - 1;
   if (targetStep >= 0 && targetStep !== state.currentIndex) {
     _enterStep(targetStep, direction);
   } else if (targetStep < 0 && state.currentIndex >= 0) {
     _enterStep(-1, 'backward');
   }
+  moveNextCardTo(target);
 }
 
 /**
@@ -817,6 +871,11 @@ export function keyboardNav(direction) {
   const token = beginNav();
   navTargetToken = token;
 
+  // A snap in flight ends here: this move takes its scroll, so Lenis never
+  // calls the snap's completion, and a flag left set would keep the reader's
+  // next short gesture from being carried to a step.
+  state.isSnapping = false;
+
   // The keyboard is not the reader's scroll: end scrubbing if it is still on so the
   // move animates on the CSS transitions rather than being written per frame,
   // and without the carry — this move already knows where it is going, so a
@@ -853,7 +912,7 @@ export function keyboardNav(direction) {
   // same move, whatever scrubbing left half-placed on the way in. Both directions
   // go through it — a backward move's departing card is the card the target
   // position puts a viewport down.
-  settleCards(target);
+  _settleSteps(target);
 
   // Sync snap.currentSnapIndex so wheel-triggered snaps stay aligned
   snap.currentSnapIndex = target;
@@ -912,6 +971,8 @@ export function getScrollEngineState() {
  *   raw position 0.5 = halfway intro→step0
  *   raw position 1   = content step 0  → contentIndex = 0
  *   raw position 2.3 = step 1, 30%     → contentIndex = 1
+ *   past the last step                 → contentIndex stays on it, while the
+ *                                        next-story card moves over it
  *
  * @param {number} position - Raw float position from Lenis (0 = intro).
  */
@@ -945,6 +1006,7 @@ export function updateScrollPosition(position) {
     // the scroll has reached would put the arriving card back at the foot of
     // the screen, a viewport below where the move has already sent it.
     if (!keyboardNavInFlight) settleCards(position);
+    _followNextCard(position);
     return;
   }
 
@@ -968,4 +1030,19 @@ export function updateScrollPosition(position) {
   if (stepIndex !== state.currentIndex && !keyboardNavInFlight) {
     _enterStep(stepIndex, stepIndex > state.currentIndex ? 'forward' : 'backward');
   }
+
+  // After the step, so a scroll that crosses the last step on its way to the
+  // card has entered it before the card is shown over it.
+  _followNextCard(position);
+}
+
+/**
+ * Take the next-story card to a scroll frame's position, unless a move of the
+ * engine's own is running: that one placed the card at its landing as it
+ * started, and a frame on the way there would take the card back.
+ *
+ * @param {number} position - Scroll position; 0 is the intro.
+ */
+function _followNextCard(position) {
+  if (!navToken) moveNextCardTo(position);
 }

@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 from telar.config import get_lang_string, load_site_language
 from telar.csv_utils import get_source_url
 from telar.iiif_metadata import (
-    detect_iiif_version, extract_language_map_value, strip_html_tags,
+    detect_iiif_version, extract_language_map_value, read_v2_text, strip_html_tags,
     clean_metadata_value, find_metadata_field, extract_credit,
     apply_metadata_fallback
 )
@@ -62,6 +62,10 @@ def _validate_source_urls(df, previous_objects, warnings):
                 # Fetch manifest directly with GET (follows redirects automatically)
                 req = urllib.request.Request(manifest_url)
                 req.add_header('User-Agent', 'Telar/1.0.0-beta (IIIF validator)')
+                # The Art Institute of Chicago asks programs to name themselves
+                # in this header, and refuses a server that leaves it out:
+                # https://api.artic.edu/docs/#authentication
+                req.add_header('AIC-User-Agent', 'Telar (https://telar.org)')
 
                 with urllib.request.urlopen(req, timeout=30, context=ssl_context) as response:
                     # The body decides, not the Content-Type: object stores
@@ -125,7 +129,8 @@ def _extracted_from_manifest(data):
 
     # Title
     if version == '2.0':
-        extracted['title'] = clean_metadata_value(data.get('label', ''))
+        extracted['title'] = clean_metadata_value(
+            read_v2_text(data.get('label', ''), site_language, '; '))
     else:  # v3.0
         label = data.get('label', {})
         if isinstance(label, dict):
@@ -137,8 +142,8 @@ def _extracted_from_manifest(data):
 
     # Description
     if version == '2.0':
-        desc = data.get('description', '')
-        extracted['description'] = strip_html_tags(desc)
+        extracted['description'] = strip_html_tags(
+            read_v2_text(data.get('description', ''), site_language))
     else:  # v3.0
         summary = data.get('summary', {})
         if isinstance(summary, dict):

@@ -24,7 +24,12 @@ from anywhere else reads the same list the layouts do.
 A site's own kinds are read from `glossary: kinds:` in the site's
 `_config.yml`. Each has an `id`, a `label` for the panel and a `heading` for
 the glossary page, both written in the site's language, and optional
-`values`; its id is always a value. A site kind without a label or a
+`values`; its id is always a value. It may also have an `icon`, the name of
+one of the drawings in `_data/glossary_icons.yml`, matched after trimming
+and lowercasing: the kind's glossary box and its links in the text draw it.
+A blank `icon` is none; a name that is not in the file is warned about once
+and the kind is accepted without an icon. A kind with no icon gets the
+exclamation mark in its box and none on its links. A site kind without a label or a
 heading, or whose id or values are already a value of a core kind or of an
 earlier site kind, is left out with a warning naming it: accepting it would
 take entries from the kind that already owns the value. The accepted ones
@@ -33,7 +38,7 @@ follow the core kinds, in the order the config gives them, and
 read them; the config key `glossary` is shadowed there by the glossary
 collection.
 
-Version: v1.8.0
+Version: v1.8.4
 """
 
 import json
@@ -45,6 +50,7 @@ from pathlib import Path
 import yaml
 
 REGISTRY_PATH = Path(__file__).resolve().parents[2] / '_data' / 'glossary_kinds.yml'
+ICONS_PATH = Path(__file__).resolve().parents[2] / '_data' / 'glossary_icons.yml'
 SITE_CONFIG_PATH = Path('_config.yml')
 SITE_KINDS_PATH = Path('_data') / 'glossary_site_kinds.json'
 
@@ -54,6 +60,18 @@ def glossary_kinds():
     """The kinds, in the order the glossary page lists them."""
     with open(REGISTRY_PATH, 'r', encoding='utf-8') as f:
         return tuple(yaml.safe_load(f))
+
+
+@lru_cache(maxsize=None)
+def glossary_icons():
+    """The drawings a site's own kind can take, by name."""
+    with open(ICONS_PATH, 'r', encoding='utf-8') as f:
+        return yaml.safe_load(f)
+
+
+def icon_drawing(name):
+    """The markup of the named icon on a 24-unit grid, or None."""
+    return glossary_icons().get(name) if isinstance(name, str) else None
 
 
 def default_kind():
@@ -108,6 +126,40 @@ def _site_kind_problem(entry, taken):
     return None
 
 
+def _site_icon(kind_id, entry):
+    """The icon name a site kind writes, or None for none or an unknown one."""
+    written = entry.get('icon')
+    if written is None or not str(written).strip():
+        return None
+    name = str(written).strip().lower()
+    if name in glossary_icons():
+        return name
+    print(f"  [WARN] The glossary kind '{kind_id}' in _config.yml has the icon "
+          f"'{written}', which is not one Telar has, so it is shown without "
+          f"an icon. Write one of: {', '.join(glossary_icons())}, or leave "
+          f"it out.")
+    return None
+
+
+def _site_kind(kind_id, entry, values):
+    kind = {'id': kind_id, 'label': entry['label'].strip(),
+            'heading': entry['heading'].strip(), 'values': values}
+    icon = _site_icon(kind_id, entry)
+    if icon:
+        kind['icon'] = icon
+    return kind
+
+
+def css_string(text):
+    """Text as the inside of a double-quoted CSS string in a style element.
+
+    Backslash, quote, `<` (which could end the element) and every control
+    character are written as hex escapes.
+    """
+    return ''.join(f'\\{ord(ch):x} ' if ch in '\\"<' or ord(ch) < 32 or ord(ch) == 127
+                   else ch for ch in text)
+
+
 @lru_cache(maxsize=None)
 def _site_kinds_for(config_key):
     """The site's accepted kinds, read once per config file state."""
@@ -140,8 +192,7 @@ def _site_kinds_for(config_key):
         values = [str(v) for v in (entry.get('values') or [])]
         for value in [kind_id, *values]:
             taken[_fold(value)] = kind_id
-        accepted.append({'id': kind_id, 'label': entry['label'].strip(),
-                         'heading': entry['heading'].strip(), 'values': values})
+        accepted.append(_site_kind(kind_id, entry, values))
     return tuple(accepted)
 
 
@@ -188,8 +239,13 @@ def write_site_kinds(path=None):
     """Write the accepted site kinds where the layouts read them."""
     path = Path(path) if path is not None else SITE_KINDS_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    kinds = [{'id': k['id'], 'label': k['label'], 'heading': k['heading']}
-             for k in site_kinds()]
+    kinds = []
+    for k in site_kinds():
+        written = {'id': k['id'], 'label': k['label'], 'heading': k['heading']}
+        if 'icon' in k:
+            # `css_id` is the id as the stylesheet rules for its links write it.
+            written.update(icon=k['icon'], css_id=css_string(k['id']))
+        kinds.append(written)
     path.write_text(json.dumps(kinds, indent=2, ensure_ascii=False) + '\n',
                     encoding='utf-8')
     return kinds
@@ -214,7 +270,7 @@ def front_matter_kind(frontmatter_text):
 
 
 def kind_icon(kind_id):
-    """The name of a kind's callout icon, or None: a site kind has none."""
+    """The name of a kind's icon, or None: a site kind has one only if it chose one."""
     for kind in all_kinds():
         if kind['id'] == kind_id:
             return kind.get('icon')

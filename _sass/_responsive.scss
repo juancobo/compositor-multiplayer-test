@@ -11,7 +11,7 @@
  * Consumers: import this partial as `@use 'responsive' as *` (namespace-free)
  * so that $vars and @mixin vertical-layout are available unqualified.
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 @use 'sass:list';
@@ -185,7 +185,8 @@ $telar-audio-wave-side-width:     calc(100% - var(--telar-card-side-left) - var(
   // Card-slide transitions;
   // fights JS-set transform inline style on sliding card plates
   .viewer-plate,
-  .text-card {
+  .text-card,
+  .next-story-card {
     transition: none !important; // fights JS-set transform inline style
   }
 

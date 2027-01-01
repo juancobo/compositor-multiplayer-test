@@ -1,0 +1,99 @@
+{%- comment -%}
+  Next-story card — the card that follows the last step of a story when the site reads
+  its stories in order. Emits nothing unless story_interface.read_in_order is true, the
+  current story is not a demo, and a story follows it.
+
+  The order is the home page's: the `stories` collection sorted by sort_order, where
+  demos take 0-999 and the author's stories 1000 and up. Drafts never reach the
+  collection. A demo is never the next story, so no card leads to one. The current
+  story may itself be protected: the card says nothing about it, so the markup is
+  written all the same, hidden.
+
+  The section carries `hidden`; the story's script decides when to show it. For an
+  open next story the image is the one its home-page card shows: the first Image
+  object of its steps, else the first video or audio object. Only the object id, the
+  info.json path and the media type are written here; the script resolves the picture.
+  The home page's thumbnail loop is the source of that rule (_layouts/index.html) and
+  the two copies must agree.
+
+  Title and subtitle are printed as the home page and the story's own heading print
+  them, unescaped, so an author's markup reads the same in all three places.
+
+  A protected next story is named by its title and subtitle alone, which are already
+  public. Its data file, image and byline are never read, so nothing else from it can
+  reach this page.
+
+  Reads `lang` from the layout.
+{%- endcomment -%}
+{%- if site.story_interface.read_in_order == true and page.demo != true -%}
+{%- assign ordered_stories = site.stories | sort: "sort_order" -%}
+{%- assign next_story = nil -%}
+{%- assign passed_current = false -%}
+{%- for candidate in ordered_stories -%}
+  {%- if passed_current and candidate.demo != true -%}
+    {%- assign next_story = candidate -%}
+    {%- break -%}
+  {%- endif -%}
+  {%- if candidate.url == page.url -%}{%- assign passed_current = true -%}{%- endif -%}
+{%- endfor -%}
+{%- if next_story -%}
+{%- assign next_is_private = false -%}
+{%- if next_story.protected -%}{%- assign next_is_private = true -%}{%- endif -%}
+{%- assign next_thumb_obj = nil -%}
+{%- assign next_thumb_step = nil -%}
+{%- unless next_is_private -%}
+  {%- assign next_story_data = site.data[next_story.data_file] -%}
+  {%- assign next_fallback_obj = nil -%}
+  {%- assign next_fallback_step = nil -%}
+  {%- if next_story_data and next_story_data.size > 0 -%}
+    {%- for next_step in next_story_data -%}
+      {%- if next_step.object and next_step.object != "" -%}
+        {%- assign next_step_obj = site.objects | where: "object_id", next_step.object | first -%}
+        {%- if next_step_obj -%}
+          {%- if next_step_obj.media_type == 'Image' or next_step_obj.media_type == nil or next_step_obj.media_type == "" -%}
+            {%- unless next_thumb_obj -%}
+              {%- assign next_thumb_obj = next_step_obj -%}
+              {%- assign next_thumb_step = next_step -%}
+            {%- endunless -%}
+          {%- else -%}
+            {%- unless next_fallback_obj -%}
+              {%- assign next_fallback_obj = next_step_obj -%}
+              {%- assign next_fallback_step = next_step -%}
+            {%- endunless -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {%- unless next_thumb_obj -%}
+      {%- assign next_thumb_obj = next_fallback_obj -%}
+      {%- assign next_thumb_step = next_fallback_step -%}
+    {%- endunless -%}
+  {%- endif -%}
+{%- endunless -%}
+<section class="next-story-card{% if next_is_private %} next-story-card--private{% elsif next_thumb_obj %} next-story-card--with-image{% endif %}" data-next-story hidden aria-labelledby="next-story-title">
+  <div class="next-story-text">
+    <p class="next-story-label">{{ lang.buttons.next_story | default: "Next story" }}</p>
+    <h2 class="next-story-title" id="next-story-title">{{ next_story.title }}</h2>
+    {%- if next_story.subtitle %}
+    <p class="next-story-subtitle">{{ next_story.subtitle }}</p>
+    {%- endif %}
+    {%- if next_is_private %}
+    <p class="next-story-badge-line"><span class="next-story-badge">{{ lang.buttons.next_private | default: "Private" }}</span></p>
+    <p class="next-story-note">{{ lang.buttons.next_needs_key | default: "You'll need the key to open it." }}</p>
+    {%- endif %}
+    <div class="next-story-actions">
+      <a class="btn btn-primary next-story-link" href="{{ next_story.url | relative_url }}">{% if next_is_private %}{{ lang.buttons.go_to_next | default: "Go to this story" }}{% else %}{{ lang.buttons.read_next | default: "Read this story" }}{% endif %}</a>
+      <a class="btn btn-sm btn-outline-secondary next-story-home" href="{{ '/' | relative_url }}">{{ lang.buttons.back_to_home | default: "← Back to Home" }}</a>
+    </div>
+  </div>
+  {%- if next_thumb_obj %}
+  {%- if next_thumb_step.page and next_thumb_step.page != "" %}
+    {%- assign next_info_path = '/iiif/objects/' | append: next_thumb_obj.object_id | append: '/page-' | append: next_thumb_step.page | append: '/info.json' -%}
+  {%- else %}
+    {%- assign next_info_path = '/iiif/objects/' | append: next_thumb_obj.object_id | append: '/info.json' -%}
+  {%- endif %}
+  <div class="next-story-image" aria-hidden="true" data-object-id="{{ next_thumb_obj.object_id }}" data-media-type="{{ next_thumb_obj.media_type | default: 'Image' }}" data-info-json="{{ next_info_path | relative_url }}"></div>
+  {%- endif %}
+</section>
+{%- endif -%}
+{%- endif -%}

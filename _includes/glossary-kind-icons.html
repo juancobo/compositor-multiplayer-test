@@ -1,0 +1,22 @@
+{%- comment -%}
+  The icons of a site's own glossary kinds on their links in the text.
+
+  A kind the site defined in _config.yml and gave an `icon` is in
+  _data/glossary_site_kinds.json with the icon's name and `css_id`, its id
+  written as the inside of a CSS string. This include gives the links of each
+  such kind the two properties the rules in _sass/_panels.scss draw an icon
+  from, with the drawing of that name in _data/glossary_icons.yml, in a style
+  element in the head. The page carries the drawings of the kinds the site
+  gave an icon and no others, and nothing at all when there are none. The
+  drawing is the markup the glossary box draws, with its quotes changed and
+  escaped as a URI.
+{%- endcomment -%}
+{%- assign glossary_icon_kinds = site.data.glossary_site_kinds | where_exp: "kind", "kind.icon" -%}
+{%- if glossary_icon_kinds.size > 0 -%}
+<style>
+{%- for kind in glossary_icon_kinds -%}
+{%- assign drawing = site.data.glossary_icons[kind.icon] | replace: '"', "'" %}
+a.glossary-inline-link:not(.glossary-callout)[data-glossary-kind="{{ kind.css_id }}"]{--glossary-link-icon:url("data:image/svg+xml,{{ "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" | append: drawing | append: "</svg>" | uri_escape }}");--glossary-link-show:inline}
+{%- endfor %}
+</style>
+{%- endif -%}

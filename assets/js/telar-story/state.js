@@ -22,7 +22,7 @@
  *   the current step (0.0–1.0). `isSnapping` tracks in-flight snap
  *   animations from the lenis/snap plugin.
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -84,6 +84,11 @@ export const state = {
   steps: [],
   /** Index of the current desktop step (-1 = none). */
   currentIndex: -1,
+  /**
+   * Whether the next-story card is shown, one position after the last step.
+   * currentIndex stays on the last step meanwhile. Written by next-card.js.
+   */
+  nextCardShown: false,
 
   // ── Scroll engine ─────────────────────────────────────────────────────────
   /** Continuous float position (e.g. 2.3 = step 2, 30% progress). */

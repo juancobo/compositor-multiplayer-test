@@ -6,7 +6,7 @@
  * One player per scene: the steps of a scene share it, and a later step in the
  * scene re-clips the running player rather than rebuilding it.
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 import { MediaPlate, isTruthy, stepClip } from './media-plate.js';
@@ -73,6 +73,11 @@ export class VideoPlate extends MediaPlate {
       loop,
       sceneIndex: this.sceneIndex,
       sourceUrl,
+      // A provider can take longer to load than the reader takes to move on
+      // to the next-story card, and starts the video when it arrives.
+      onPlay: () => {
+        if (state.nextCardShown) deactivateVideoCard(el);
+      },
       onEnded: () => {
         applyClipEndDim(el);
       },

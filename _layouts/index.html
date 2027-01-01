@@ -255,8 +255,11 @@ title: Home
   {% if skip_collections %}{% assign skip_stories = true %}{% endif %}
 
   {%- comment -%}Also check interface settings for homepage visibility{%- endcomment -%}
-  {% assign story_show_on_homepage = site.story_interface.show_on_homepage | default: true %}
-  {% assign collection_show_link = site.collection_interface.show_link_on_homepage | default: true %}
+  {%- comment -%}Liquid's default filter turns false into the default, so each setting is compared with false itself; an absent or empty key leaves the section shown.{%- endcomment -%}
+  {% assign story_show_on_homepage = true %}
+  {% if site.story_interface.show_on_homepage == false %}{% assign story_show_on_homepage = false %}{% endif %}
+  {% assign collection_show_link = true %}
+  {% if site.collection_interface.show_link_on_homepage == false %}{% assign collection_show_link = false %}{% endif %}
 
   {%- comment -%}
     Collection mode (v1.1.0): when site.collection_mode is true,
@@ -569,17 +572,24 @@ title: Home
   </div>
   {% endunless %}
 
-  <!-- Objects Section (hidden when skip_collections enabled or show_link_on_homepage: false) -->
-  {% unless skip_collections or collection_show_link == false %}
-  {% if site.objects.size > 0 %}
+  {%- comment -%}
+    The objects section is hidden by skip_collections, and by show_link_on_homepage: false
+    unless the featured sample is shown, which keeps the section and drops only the link.
+  {%- endcomment -%}
+  {% assign featured_objects = site.objects | where: "is_featured_sample", true %}
+  {% assign show_featured = false %}
+  {% if site.collection_interface.show_sample_on_homepage == true and featured_objects.size > 0 %}
+    {% assign show_featured = true %}
+  {% endif %}
+  {% assign show_objects_section = true %}
+  {% if skip_collections %}{% assign show_objects_section = false %}
+  {% elsif collection_show_link == false and show_featured == false %}{% assign show_objects_section = false %}{% endif %}
+
+  <!-- Objects Section -->
+  {% if show_objects_section and site.objects.size > 0 %}
   <div class="row mt-5">
     <div class="col-lg-11 mx-auto">
       <h3 class="mb-4">{{ page.objects_heading | default: lang.pages.objects_heading | default: "See the objects behind the stories" }}</h3>
-      {% assign featured_objects = site.objects | where: "is_featured_sample", true %}
-      {% assign show_featured = false %}
-      {% if site.collection_interface.show_sample_on_homepage == true and featured_objects.size > 0 %}
-        {% assign show_featured = true %}
-      {% endif %}
       {% assign has_stories = false %}
       {% if site.stories.size > 0 %}{% assign has_stories = true %}{% endif %}
       {% if show_featured %}
@@ -644,11 +654,12 @@ title: Home
       </div>
       {% endif %}
 
+      {% unless collection_show_link == false %}
       <a href="{{ '/objects/' | relative_url }}" class="btn btn-primary mt-4">{{ lang.buttons.view_objects | default: "View all objects" }}</a>
+      {% endunless %}
     </div>
   </div>
   {% endif %}
-  {% endunless %}
 
   {% endif %}
 </div>

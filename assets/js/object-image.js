@@ -1,4 +1,4 @@
-/* GENERATED FILE - do not edit. Bundled from assets/js/object-page/ by esbuild. Rebuild: npm run build:js (see assets/js/README.md). @version v1.8.0 */
+/* GENERATED FILE - do not edit. Bundled from assets/js/object-page/ by esbuild. Rebuild: npm run build:js (see assets/js/README.md). @version v1.8.4 */
 (() => {
   // assets/js/object-page/boot.js
   function readObjectData(doc = document) {
@@ -32,6 +32,12 @@
     if (v2Pages.length > 0) return v2Pages;
     return [];
   }
+  function serviceInfoUrl(service) {
+    const entry = Array.isArray(service) ? service[0] : service;
+    const address = entry?.id || entry?.["@id"];
+    if (!address || typeof address !== "string") return null;
+    return address.replace(/\/+$/, "").replace(/\/info\.json$/, "").replace(/\/+$/, "") + "/info.json";
+  }
   function extractV3Pages(manifest) {
     const pages = [];
     try {
@@ -44,15 +50,15 @@
         if (!annos?.[0]) continue;
         const body = annos[0].body;
         if (!body) continue;
-        const service = body.service;
-        if (service?.[0]?.id) {
-          pages.push({ tileSource: service[0].id + "/info.json" });
+        const infoUrl = serviceInfoUrl(body.service);
+        if (infoUrl) {
+          pages.push({ tileSource: infoUrl });
           continue;
         }
         if (body.id && typeof body.id === "string" && body.type === "Image") {
-          const infoUrl = deriveInfoJsonFromImageUrl(body.id);
-          if (infoUrl) {
-            pages.push({ tileSource: infoUrl });
+          const infoUrl2 = deriveInfoJsonFromImageUrl(body.id);
+          if (infoUrl2) {
+            pages.push({ tileSource: infoUrl2 });
             continue;
           }
           pages.push({ tileSource: { type: "image", url: body.id } });
@@ -74,9 +80,9 @@
         if (!images?.[0]) continue;
         const resource = images[0].resource;
         if (!resource) continue;
-        const service = resource.service;
-        if (service?.["@id"]) {
-          pages.push({ tileSource: service["@id"] + "/info.json" });
+        const infoUrl = serviceInfoUrl(resource.service);
+        if (infoUrl) {
+          pages.push({ tileSource: infoUrl });
           continue;
         }
         if (resource["@id"] && typeof resource["@id"] === "string") {
@@ -100,6 +106,11 @@
     steps: [],
     /** Index of the current desktop step (-1 = none). */
     currentIndex: -1,
+    /**
+     * Whether the next-story card is shown, one position after the last step.
+     * currentIndex stays on the last step meanwhile. Written by next-card.js.
+     */
+    nextCardShown: false,
     // ── Scroll engine ─────────────────────────────────────────────────────────
     /** Continuous float position (e.g. 2.3 = step 2, 30% progress). */
     scrollPosition: 0,

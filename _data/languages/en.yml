@@ -22,6 +22,11 @@ buttons:
   close: "Close"
   identify_coordinates: "Identify coordinates"
   go_deeper: "Go deeper"
+  next_story: "Next story"
+  read_next: "Read this story"
+  next_needs_key: "You'll need the key to open it."
+  next_private: "Private"
+  go_to_next: "Go to this story"
 
 # Generic loading placeholder (object thumbnails and other async content)
 loading: "Loading..."

@@ -120,8 +120,8 @@ show_drafts: false
 
 # Telar Settings (version information)
 telar:
-  version: "1.8.3"
-  release_date: "2026-10-31"
+  version: "1.8.4"
+  release_date: "2027-01-01"
 
 # Plugins
 plugins:

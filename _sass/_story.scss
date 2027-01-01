@@ -8,11 +8,16 @@
  * Also here: button navigation, btn-home, story unlock overlay,
  * embed-mode styles, and height-based responsive tiers.
  *
- * @version v1.8.0
+ * @version v1.8.4
  */
 
 @use 'responsive' as *;
 @use 'mixins' as *;
+
+// What full-screen text leaves free at its right so that the previous/next
+// buttons (.mobile-nav) cover none of it: the column's distance from the edge,
+// its 66px width, and a gap. Section titles and the next-story card use it.
+$nav-buttons-clearance: calc(max(1rem, env(safe-area-inset-right)) + 66px + 0.75rem);
 
 @layer telar-components {
 
@@ -94,7 +99,8 @@
     transition: none;
   }
 
-  &.is-scrubbing .title-card {
+  &.is-scrubbing .title-card,
+  &.is-scrubbing .next-story-card {
     transition: none;
   }
 }
@@ -111,6 +117,14 @@
   // Top-edge shadow and border matching text cards (visible during slide-up)
   box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15), 0 -6px 24px rgba(0, 0, 0, 0.12);
   border-top: 1px solid rgba(0, 0, 0, 0.1);
+
+  // A plate waiting below the screen casts no shadow, or it would show along the
+  // bottom edge. One on its way down keeps its shadow until it has gone.
+  &[style*="translateY(100%)"] {
+    box-shadow: none;
+    transition: transform var(--card-motion-duration) var(--card-motion-easing),
+                box-shadow 0s var(--card-motion-duration);
+  }
 
   &.is-active {
     transform: translateY(0);
@@ -808,6 +822,16 @@
   justify-content: center;
   transform: translateY(100vh);
   transition: transform var(--card-motion-duration) var(--card-motion-easing);
+  // The shadow a viewer plate has on its top edge, seen while the card slides.
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15), 0 -6px 24px rgba(0, 0, 0, 0.12);
+
+  // A card waiting below the screen casts none, or it would show along the
+  // bottom edge. One on its way down keeps its shadow until it has gone.
+  &[style*="translateY(100vh)"] {
+    box-shadow: none;
+    transition: transform var(--card-motion-duration) var(--card-motion-easing),
+                box-shadow 0s var(--card-motion-duration);
+  }
 
   .title-card-inner {
     text-align: center;
@@ -823,12 +847,14 @@
     color: var(--color-heading);
     line-height: 1.2;
     margin-bottom: 0.5rem;
+    overflow-wrap: anywhere;
   }
 
   .title-card-body {
     font-size: 1.1rem;
     color: #5a6c7d;
     line-height: 1.6;
+    overflow-wrap: anywhere;
   }
 
   &.is-active {
@@ -837,6 +863,27 @@
 
   &.is-stacked {
     transform: translateY(0);
+  }
+
+  // The title keeps clear of the previous/next buttons. A horizontal layout has
+  // room for the same space on both sides, which keeps the title centered.
+  :root[data-navigation='buttons'] & {
+    padding-inline: $nav-buttons-clearance;
+  }
+
+  // A phone has not: the space is on the buttons' side only, and the text takes
+  // the rest of the width, up to what it has in a horizontal layout.
+  @include vertical-layout {
+    &,
+    :root[data-navigation='buttons'] & {
+      padding-inline: 1.25rem $nav-buttons-clearance;
+    }
+
+    .title-card-inner {
+      width: 100%;
+      max-width: calc(550px - 6rem);
+      padding-inline: 0;
+    }
   }
 }
 
@@ -1484,6 +1531,223 @@
   .unlock-description {
     font-size: 0.9rem;
     margin-bottom: 1.5rem;
+  }
+}
+
+// ── Focus moved by the script ─────────────────────────────────────────────────
+// Focus goes to the next-story card when it is shown, and to the step or the
+// intro when the reader leaves it, so that a screen reader reads from there.
+// None of them is a control, and each covers much of the screen: a ring around
+// one would mark nothing the reader can act on.
+
+.next-story-card,
+.text-card,
+.title-card,
+.story-intro {
+  &[tabindex='-1']:focus {
+    outline: none;
+  }
+}
+
+// ── Next-story card ───────────────────────────────────────────────────────────
+// Follows the last step when the site reads its stories in order. Full-viewport
+// like the intro, under the fixed navigation (z-index 9900). Text on the left
+// and the next story's image on the right; in the vertical layout the image
+// moves above the text and takes a third of the height. A protected next story
+// has no image, so its text is centred.
+// The `hidden` attribute keeps the card out of sight until the story's script
+// shows it; display:flex below would otherwise override it.
+
+.next-story-card {
+  position: absolute;
+  inset: 0;
+  // The top of the range the scenes take (100-9899, card-pool.js), so a story of
+  // any length stays under it, and below the fixed navigation at 9900.
+  z-index: 9899;
+  display: flex;
+  align-items: stretch;
+  background: #f5f7fa;
+  color: var(--color-body);
+  // The shadow a viewer plate has on its top edge, seen while the card slides up.
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15), 0 -6px 24px rgba(0, 0, 0, 0.12);
+  transition: transform var(--card-motion-duration) var(--card-motion-easing);
+
+  &[hidden] {
+    display: none;
+  }
+
+
+  .next-story-text {
+    flex: 1 1 50%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 5rem 2.5rem 2.5rem;
+    overflow-y: auto;
+  }
+
+  .next-story-label {
+    font-size: 0.95rem;
+    color: #5a6c7d;
+    margin-bottom: 0.5rem;
+  }
+
+  .next-story-title {
+    font-family: var(--font-headings);
+    font-size: 2.5rem;
+    font-weight: 700;
+    color: var(--color-heading);
+    line-height: 1.2;
+    margin-bottom: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  .next-story-subtitle {
+    font-family: var(--font-headings);
+    font-size: 1.25rem;
+    font-weight: 400;
+    // Fixed dark text: the heading colour (austin, 4.27:1) and the body colour
+    // (neogranadina, 4.09:1) of some themes are below 4.5:1 on this background.
+    // The 40px title is large text, where 3:1 is enough, and keeps the theme's.
+    color: #333333;
+    margin-bottom: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  .next-story-badge-line {
+    margin-bottom: 0.75rem;
+  }
+
+  .next-story-badge {
+    display: inline-block;
+    padding: 0.15rem 0.6rem;
+    border: 1px solid #7a2e28;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    // Fixed rather than the theme's accent, which falls below 4.5:1 on this
+    // card's background in some themes.
+    color: #7a2e28;
+  }
+
+  .next-story-note {
+    font-size: 0.95rem;
+    color: #5a6c7d;
+    margin-bottom: 1rem;
+  }
+
+  .next-story-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+  }
+
+  .next-story-actions .btn {
+    text-decoration: none;
+  }
+
+  // Fixed dark text: the theme's link colour, which Bootstrap's outline button
+  // takes, is below 4.5:1 here in the neogranadina and austin themes.
+  .next-story-home {
+    color: #333333;
+    border-color: #767676;
+
+    &:hover,
+    &:focus {
+      color: #333333;
+      background: rgba(0, 0, 0, 0.06);
+      border-color: #767676;
+    }
+  }
+
+  .next-story-link {
+    border-radius: 20px;
+    padding: 0.5rem 1.5rem;
+    font-weight: 600;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .next-story-image {
+    flex: 1 1 50%;
+    min-width: 0;
+    background: var(--color-panel-layer2-bg);
+    overflow: hidden;
+
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    // The home page's icon for a video or an audio object, over the whole half.
+    .video-thumbnail,
+    .audio-thumbnail {
+      height: 100%;
+      border-radius: 0;
+    }
+  }
+
+  &.next-story-card--private {
+    justify-content: center;
+
+    .next-story-text {
+      flex: 0 1 36rem;
+      align-items: center;
+      text-align: center;
+    }
+
+    .next-story-actions {
+      justify-content: center;
+    }
+  }
+
+  // The text keeps clear of the previous/next buttons: here in a horizontal
+  // layout, where an image in the right half keeps the text clear by itself,
+  // and below in the vertical layout.
+  :root[data-navigation='buttons'] &:not(.next-story-card--with-image) .next-story-text {
+    padding-right: $nav-buttons-clearance;
+  }
+
+  // A card with an image and no room for two columns: image above, text below.
+  @include vertical-layout {
+    flex-direction: column;
+
+    .next-story-text {
+      flex: 1 1 auto;
+      order: 2;
+      justify-content: flex-start;
+      padding: 1.5rem $nav-buttons-clearance 1.5rem 1.25rem;
+    }
+
+    .next-story-image {
+      order: 1;
+      flex: 0 0 33%;
+    }
+
+    .next-story-title {
+      font-size: 1.75rem;
+    }
+
+    .next-story-subtitle {
+      font-size: 1.1rem;
+    }
+
+    &.next-story-card--private .next-story-text {
+      flex: 1 1 auto;
+      justify-content: center;
+      padding-top: 5rem;
+    }
+
+    &:not(.next-story-card--with-image) .next-story-text {
+      padding-top: 5rem;
+    }
   }
 }
 

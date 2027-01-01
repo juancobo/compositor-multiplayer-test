@@ -71,4 +71,5 @@ the source code — no CDN dependency. Copies live in assets/js/embed.js,
 assets/js/share-panel.js, assets/js/story-unlock.js, and the templates
 _includes/share-button.html, _includes/share-panel.html,
 _layouts/index.html, _layouts/object.html, _layouts/story.html, and
-_layouts/objects-index.html.
+_layouts/objects-index.html. The drawings a site can give its own glossary
+kinds are in _data/glossary_icons.yml, which carries the licence notices.
